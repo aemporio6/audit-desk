@@ -59,6 +59,14 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
     if (EXP.reportHas) EXP.reportHas.forEach(t => ok(got.txt.includes(t), 'report says: ' + t));
     ok(!got.errors.length, 'no errors inside the tool ' + got.errors.join(' | '));
   }
+  // new screens work on the same data, and checking the folder again never counts anything twice
+  const more = await pg.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const a = allAudits()[0].a; const p0 = acctFigures(a).total.profit, f0 = FILES.length;
+    const out = {}; for (const v of ['control', 'home', 'review', 'settings']) { go(v); await w(300); out[v] = document.querySelector('#view').innerText.length; }
+    out.partner = /Partner statement/.test(partnerHTML(a) || ''); out.sug = Array.isArray(costSuggest(a)); out.anom = typeof anomalies(a) === 'object';
+    await watchRun(true); await w(500); out.same = acctFigures(a).total.profit === p0 && FILES.length === f0; return out; });
+  ok(more.control > 200 && more.home > 100 && more.review > 100 && more.settings > 100, 'Control room, Home, Data review and Settings show');
+  ok(more.partner && more.sug && more.anom, 'partner statement, quick fixes and anomaly checks build');
+  ok(more.same, 'checking the Drive folder again adds nothing twice');
   // the PDF is only the report and stays short
   await pg.evaluate(() => { const a = allAudits()[0].a; S.acct = a.id; S.month = allAudits()[0].m; S.view = 'audit'; rptOn(); });
   await pg.emulateMedia({ media: 'print' }); const pdf = await pg.pdf({ format: 'A4', printBackground: true }); await pg.emulateMedia({ media: 'screen' });

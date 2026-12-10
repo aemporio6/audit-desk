@@ -770,7 +770,9 @@ AD.auditEbay = function (txn, orders, ctx) {
     const fullyRefunded = o.sold && (o.refund + o.claim) <= -o.gross + 1 && o.gross > 0;
     const va = C.byOrder.get(o.order);
     let cost = null, src = '', ae = '', flags = [];
-    if (va && va.cost > 0) { cost = va.cost; src = 'VA sheet'; ae = va.ae; if (va.conflict) flags.push('Two different costs in VA sheet'); if (ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 10)); const m = c.find(x => (va.ae && x.ae === va.ae) || (nm && norm(x.buyer) === nm)) || (c.length === 1 ? c[0] : null); if (m) { m._used = true; if (!ae) ae = m.ae; if (Math.abs(m.amount - cost) > 5) flags.push('VA cost differs from AliExpress'); } } }
+    const man = o.sold ? ((K.prefs.mcost || {})[o.order] || null) : null;
+    if (man && man.cost >= 0) { cost = man.cost; src = 'Your choice'; ae = man.ae || ''; if (man.ae && ctx.ae) { const hit = ctx.ae.find(x => String(x.ae) === String(man.ae)); if (hit) { hit._used = true; const rm = String(hit.refund || '').match(/(?:refund completed|full refund issued|refunded)\D{0,12}£\s*([\d,]+(?:\.\d+)?)/i); if (rm) { const rc = Math.round(parseFloat(rm[1].replace(/,/g, '')) * 100); aeExportRef += rc; o.aeRef = rc; } } } }
+    else if (va && va.cost > 0) { cost = va.cost; src = 'VA sheet'; ae = va.ae; if (va.conflict) flags.push('Two different costs in VA sheet'); if (ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 10)); const m = c.find(x => (va.ae && x.ae === va.ae) || (nm && norm(x.buyer) === nm)) || (c.length === 1 ? c[0] : null); if (m) { m._used = true; if (!ae) ae = m.ae; if (Math.abs(m.amount - cost) > 5) flags.push('VA cost differs from AliExpress'); } } }
     else if (o.skus.length && o.skus.every(s => C.bySku.has(s.sku))) { cost = o.skus.reduce((a, s) => a + C.bySku.get(s.sku).cost * (s.qty || 1), 0); src = 'Stock cost list'; }
     else if (o.sold && ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 21)); const dd = x => Math.abs((new Date(x.date) - new Date(o.date)) / 864e5); const same = c.filter(x => nm && norm(x.buyer) === nm).sort((x, y) => dd(x) - dd(y))[0]; const c10 = c.filter(x => dd(x) <= 10); const m = same || (c10.length === 1 ? c10[0] : null) || c10.find(x => nm && norm(x.buyer).slice(0, 4) === nm.slice(0, 4)); if (m) { m._used = true; cost = m.amount; src = 'AliExpress export'; ae = m.ae; const rm = String(m.refund || '').match(/(?:refund completed|full refund issued|refunded)\D{0,12}£\s*([\d,]+(?:\.\d+)?)/i); if (rm) { const rc = Math.round(parseFloat(rm[1].replace(/,/g, '')) * 100); aeExportRef += rc; o.aeRef = rc; flags.push('AliExpress refund received'); } else if (/refund|closed/i.test(m.refund + ' ' + m.status) && !/none/i.test(m.refund)) flags.push('AliExpress refund to claim'); } }
     if (o.sold) {
@@ -797,7 +799,7 @@ AD.auditEbay = function (txn, orders, ctx) {
     }
     const profit = o.net - (o.sold && cost ? cost : 0);
     if (o.sold && cost !== null && profit < 0 && !fullyRefunded) flags.push('Loss-making order');
-    OL.push({ aeRef: o.aeRef || 0, post: o.postage || 0, order: o.order, date: o.date, site: o.site, qty: o.qty, sku: o.skus.map(s => s.sku).join(', '), title: o.titles[0] || '', gross: o.gross, fees: o.fees, ads: o.ads, refund: o.refund + o.claim, net: o.net, cost: cost, costSrc: src, ae, profit: cost !== null || !o.sold ? profit : null, held: o.held, trk: o.trk || (va && va.trk) || '', vaStatus: va ? va.status : '', flags, refunded: fullyRefunded, rtype, rpct, back, claim: o.claim, dispute: o.dispute, refundDate: o.refundDates[0] || null });
+    OL.push({ aeRef: o.aeRef || 0, post: o.postage || 0, pc: o.pc || "", buyer: o.buyer || "", order: o.order, date: o.date, site: o.site, qty: o.qty, sku: o.skus.map(s => s.sku).join(', '), title: o.titles[0] || '', gross: o.gross, fees: o.fees, ads: o.ads, refund: o.refund + o.claim, net: o.net, cost: cost, costSrc: src, ae, profit: cost !== null || !o.sold ? profit : null, held: o.held, trk: o.trk || (va && va.trk) || '', vaStatus: va ? va.status : '', flags, refunded: fullyRefunded, rtype, rpct, back, claim: o.claim, dispute: o.dispute, refundDate: o.refundDates[0] || null });
   });
   // statement matching
   const stm = ctx.statements || []; let payMatch = null, aeMatch = null;
@@ -1014,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.4.2';
+const APPV = '3.5.0';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -4600,7 +4602,7 @@ Object.assign(ACT, {
 Object.assign(HELPT, { rvPdf: 'Makes the printed / PDF report of only this account and month.', rvOpen: 'Opens this account and month.', rvCopy: 'Copies the whole review as plain text.', goAdd12: 'Goes to Files & Drive.' });
 // after a Drive link is read, show the split at once
 const _linkGo12 = linkGo;
-linkGo = async function () { const n0 = FILES.length; await _linkGo12.apply(this, arguments); try { if (FILES.length > n0 || S.results.length) { go('review'); toast('Split by account and month is below. Mistakes and gaps are written out.'); } } catch (e) { } };
+linkGo = async function (text, hint) { const n0 = FILES.length; await _linkGo12.apply(this, arguments); if (hint && hint.quiet) return; try { if (FILES.length > n0 || S.results.length) { go('review'); toast('Split by account and month is below. Mistakes and gaps are written out.'); } } catch (e) { } };
 
 // bigger, grey and contrasty picture for the reader: small or blurry screenshots are read far more exactly
 async function sharpImg(src) {
@@ -4763,7 +4765,8 @@ function reportAcct(a, word) {
   const cl = [...MO.values()].filter(x => x.claim < 0); if (cl.length) M.push(`<b>Claims:</b> ${cl.map(x => `${x.order} (${N(-x.claim)}${x.aeRef ? ', AliExpress refunded part of the cost' : x.sold && x.sold.cost == null ? ', no AliExpress cost found' : ''})`).join(', ')}.`);
   ms.forEach((m, i) => { const so = sold.filter(o => o.date.slice(0, 7) === m), rf = so.filter(o => { const x = MO.get(o.order); return x && (x.ref < 0 || x.claim < 0); }), rate = so.length ? Math.round(1000 * rf.length / so.length) / 10 : 0; if (so.length >= 20 && rate >= 10) { const cost = rf.reduce((s, o) => s + (o.cost || 0), 0), back = rf.reduce((s, o) => s + ((MO.get(o.order) || {}).aeRef || 0), 0); const cnt = {}; rf.forEach(o => { const t = (o.title || '').split(' ').slice(0, 3).join(' '); cnt[t] = (cnt[t] || 0) + 1; }); const top = Object.entries(cnt).sort((x, y) => y[1] - x[1])[0]; M.push(`<b>Refunds are high in ${MLL(m).split(' ')[0]}:</b> ${rf.length} of ${so.length} orders (${rate}%) were refunded or claimed. The AliExpress cost of those goods is ${N(cost)} and ${N(back)} came back from AliExpress.${top && top[1] > 2 ? ` Look at the products behind the returns (${esc(top[0])}: ${top[1]} orders).` : ''}`); } });
   const adsG = L.reduce((s, x) => s + z(x.A, 'ads'), 0), adsC = L.reduce((s, x) => s + z(x.A, 'adsCredit'), 0); if (adsG) M.push(`<b>Promoted Listings:</b> ${N(adsG)} gross (net ${N(adsG - adsC)} after ${N(adsC)} credits), ${(100 * adsG / (T.gross || 1)).toFixed(1)}% of sales, against a profit of ${N(saleT)}. Check whether the ads pay for themselves.`);
-  rows.forEach(r => r.F.filter(f => f.s === 'bad' && !/no cost/.test(f.t) && !/Orders report/.test(f.t)).forEach(f => M.push(esc(MLL(r.m)) + ': ' + esc(f.t))));
+  rows.forEach(r => r.F.filter(f => f.s === 'bad' && !f.kind && !/no cost/.test(f.t) && !/Orders report/.test(f.t)).forEach(f => M.push(esc(MLL(r.m)) + ': ' + esc(f.t))));
+  rows.forEach(r => r.F.filter(f => f.kind && f.kind !== 'ads' && f.kind !== 'returns' && (f.s === 'bad' || f.s === 'warn')).forEach(f => M.push(`<b>${esc(MLL(r.m).split(' ')[0])}:</b> ` + esc(f.t))));
   const costTbl = nNo ? `<table><thead><tr><th>eBay order</th><th>Sold</th><th>Item</th><th class="r">Sale</th><th>Note</th></tr></thead><tbody>${noCost.map(o => `<tr><td>${esc(o.order)}</td><td>${esc(o.date)}</td><td>${esc((o.title || '').slice(0, 48))}</td><td class="r">${N(o.gross)}</td><td>No cost found</td></tr>`).join('')}</tbody></table>` : '<p class="sm">Every sold order has a cost.</p>';
   const fullRef = sold.filter(o => o.rpct >= 99 && o.cost == null).map(o => o.order);
   const aeTbl = extra.length ? `<table><thead><tr><th>AliExpress order</th><th>Date</th><th>Buyer</th><th>Postcode</th><th class="r">Cost</th></tr></thead><tbody>${extra.map(r => `<tr><td>${esc(r.ae)}</td><td>${esc(r.date || '')}</td><td>${esc(r.buyer || '')}</td><td>${esc((r.pc || '').toUpperCase())}</td><td class="r">${N(r.amount || 0)}</td></tr>`).join('')}</tbody></table>` : '<p class="sm">None: every AliExpress order is used as the cost of an eBay order.</p>';
@@ -4775,7 +4778,7 @@ function reportAcct(a, word) {
   const tile = (k, v) => `<div><span>${k}</span><b>${v}</b></div>`;
   const cogsNet = -T.cogs - T.aeRef;
   const shotCmp = '';
-  return `${word ? '' : `<div class="rptwm">${LOGO_SVG}</div>`}<div class="rpthead">${word ? (LOGO_PNG ? `<img src="${LOGO_PNG}" width="46" height="46" style="vertical-align:middle">` : '') : `<span class="lg">${LOGO_SVG}</span>`}<div><h1>Full audit · ${esc(a.name)}${a.Seller ? ' (eBay seller ' + esc(a.Seller) + ')' : ''} · ${esc(first === last ? first : first.split(' ')[0] + ' to ' + last)}</h1><div class="sm">Prepared ${esc(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))} from the original files (${esc(srcs.join(', '))}).</div></div></div>
+  return `${word ? '' : `<div class="rptwm">${LOGO_SVG}</div>`}<div class="rpthead">${word ? (LOGO_PNG ? `<img src="${LOGO_PNG}" width="46" height="46" style="vertical-align:middle">` : '') : `<span class="lg">${LOGO_SVG}</span>`}<div><h1>Full audit · ${esc(a.name)}${(a.seller || a.Seller) && (a.seller || a.Seller) !== a.name ? ' (eBay seller ' + esc(a.seller || a.Seller) + ')' : ''} · ${esc(first === last ? first : first.split(' ')[0] + ' to ' + last)}</h1><div class="sm">Prepared ${esc(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))} from the original files (${esc(srcs.join(', '))}).</div></div></div>
   <div class="box ${partial ? 'warn' : 'ok'}"><b>Result: ${esc(verdict)}</b></div>
   ${(() => { const TL = [['Sales (buyers paid)', N(T.gross)], ['eBay net (excl. hold)', N(T.net)], ['Cost of goods', N(cogsNet)], ['Profit so far', N(T.profit)], ['Orders · units', T.orders + ' · ' + T.units]]; return word ? '<table style="width:100%;border-collapse:separate;border-spacing:4px"><tr>' + TL.map(x => `<td style="border:1px solid #ccc;padding:6px"><span style="font-size:8pt;color:#555">${x[0]}</span><br><b style="font-size:13pt">${x[1]}</b></td>`).join('') + '</tr></table>' : '<div class="tiles">' + TL.map(x => tile(x[0], x[1])).join('') + '</div>'; })()}
   ${nNo || open.length ? `<p class="sm">Profit is not final:${nNo ? ` ${nNo} sold order${nNo > 1 ? 's have' : ' has'} no cost yet (section 5)` : ''}${nNo && open.length ? ' and' : ''}${open.length ? ` ${N(-holdT)} of ${open.length === 1 ? 'one order is' : open.length + ' orders is'} still held by eBay` : ''}.</p>` : ''}
@@ -4826,5 +4829,227 @@ ACT.word = () => {
   const doc = d.doc.replace('<html>', '<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">');
   saveFile(`${d.r.a.name} ${d.r.m} Audit report.doc`, new Blob(['﻿' + doc], { type: 'application/msword' }));
 };
+
+/* v3.5 — anomaly checks: mistakes the tool finds by itself (per account, all its months) */
+function anomalies(a) {
+  const L = allAudits().filter(x => x.a.id === a.id && x.A && x.A.sums && x.A.kind === 'ebay').sort((x, y) => x.m < y.m ? -1 : 1); const out = {}; if (!L.length) return out;
+  const put = (m, s, t, money, kind) => (out[m] = out[m] || []).push({ s, t, money: money || 0, kind: kind || 'anomaly' });
+  const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toFixed(2), M0 = m => MLL(m).split(' ')[0];
+  const allO = L.flatMap(x => (x.A.orders || []).map(o => Object.assign({ _m: x.m }, o))), sold = allO.filter(o => o.qty > 0 && o.date);
+  const refd = new Set(allO.filter(o => (o.refund || 0) < 0).map(o => o.order));
+  // 1. goods cost more than the sale
+  L.forEach(({ m }) => { const loss = sold.filter(o => o._m === m && o.cost != null && !refd.has(o.order) && o.cost > o.gross); if (loss.length) put(m, 'warn', `${loss.length} order${loss.length > 1 ? 's' : ''} cost more on AliExpress than the buyer paid: ${loss.slice(0, 6).map(o => `${o.order} (sold ${N(o.gross)}, cost ${N(o.cost)})`).join(', ')}${loss.length > 6 ? ' …' : ''}. Check the price or the matched AliExpress order.`, loss.reduce((x, o) => x + o.cost - o.gross, 0), 'loss'); });
+  // 2. one AliExpress order used as the cost of two eBay orders
+  const byAe = {}; sold.forEach(o => String(o.ae || '').split(/\s*\+\s*/).filter(x => x.length >= 8).forEach(id => (byAe[id] = byAe[id] || []).push(o)));
+  Object.entries(byAe).filter(([, v]) => v.length > 1).forEach(([id, v]) => put(v[0]._m, 'bad', `AliExpress order ${id} is used as the cost of ${v.length} eBay orders (${v.map(o => o.order).join(', ')}). One purchase can only be one order's cost.`, v.slice(1).reduce((x, o) => x + (o.cost || 0), 0), 'dupAE'));
+  // 3. eBay fee much higher than normal on an order
+  const rate = o => o.gross > 0 && o.fees ? o.fees / o.gross : null; const rs = sold.map(rate).filter(x => x != null).sort((x, y) => x - y); const med = rs.length ? rs[Math.floor(rs.length / 2)] : 0;
+  if (rs.length >= 10) L.forEach(({ m }) => { const hi = sold.filter(o => o._m === m && rate(o) != null && rate(o) > med + 0.06 && o.gross >= 1000); if (hi.length) put(m, 'warn', `${hi.length} order${hi.length > 1 ? 's' : ''} paid much more eBay fee than usual (normal ${(med * 100).toFixed(1)}% of the sale): ${hi.slice(0, 5).map(o => `${o.order} ${(rate(o) * 100).toFixed(1)}%`).join(', ')}. Look for international or below-standard fees, or a wrong category.`, hi.reduce((x, o) => x + o.fees - Math.round(o.gross * med), 0), 'fee'); });
+  // 4. one product with many returns
+  const byT = {}; sold.forEach(o => { const t = (o.title || '').split(/\s+/).slice(0, 4).join(' ').toLowerCase(); if (!t) return; const x = byT[t] = byT[t] || { n: 0, r: 0, t: (o.title || '').split(/\s+/).slice(0, 6).join(' '), m: o._m, lost: 0 }; x.n++; if (refd.has(o.order) || (o.claim || 0) < 0) { x.r++; x.lost += o.cost || 0; x.m = o._m; } });
+  Object.values(byT).filter(x => x.r >= 3 && x.r / x.n >= 0.25).forEach(x => put(x.m, 'warn', `Many returns on one product: "${x.t}" – ${x.r} of ${x.n} orders refunded or claimed (${Math.round(100 * x.r / x.n)}%). Check the supplier or the listing.`, x.lost, 'returns'));
+  // 5. Promoted Listings eat the profit
+  L.forEach(({ m, A }) => { const ads = (A.sums.ads || 0) - (A.sums.adsCredit || 0), g = A.sums.gross || 0; if (ads > 0 && g > 0 && (ads / g > 0.08 || (A.profit > 0 && ads > A.profit * 0.5))) put(m, 'warn', `Promoted Listings cost ${N(ads)} in ${M0(m)} – ${(100 * ads / g).toFixed(1)}% of sales${A.profit > 0 ? `, ${Math.round(100 * ads / A.profit)}% of the profit` : ''}. Check whether the ads pay for themselves.`, 0, 'ads'); });
+  // 6. big change from the month before
+  for (let i = 1; i < L.length; i++) { const p = L[i - 1].A.sums, c = L[i].A.sums; if ((p.gross || 0) > 5000 && (c.gross || 0) < p.gross * 0.6) put(L[i].m, 'info', `Sales fell ${Math.round(100 - 100 * c.gross / p.gross)}% from ${M0(L[i - 1].m)} (${N(p.gross)} → ${N(c.gross)}). Check listings, stock or account health.`, 0, 'swing');
+    const pr = (L[i - 1].A.sums.refunds || 0) / Math.max(1, p.gross), cr = (c.refunds || 0) / Math.max(1, c.gross); if (c.gross > 5000 && -cr > 0.1 && -cr > -pr * 1.8) put(L[i].m, 'warn', `Refunds jumped to ${Math.round(-cr * 100)}% of sales in ${M0(L[i].m)} (was ${Math.round(-pr * 100)}%).`, 0, 'swing'); }
+  // 7. goods bought for much more than usual share of the sale
+  const cr2 = sold.filter(o => o.cost != null && o.gross > 0).map(o => o.cost / o.gross).sort((x, y) => x - y); const cmed = cr2.length ? cr2[Math.floor(cr2.length / 2)] : 0;
+  if (cr2.length >= 10) L.forEach(({ m }) => { const hi = sold.filter(o => o._m === m && o.cost != null && !refd.has(o.order) && o.cost <= o.gross && o.cost / o.gross > Math.max(0.8, cmed * 1.8)); if (hi.length) put(m, 'info', `${hi.length} order${hi.length > 1 ? 's leave' : ' leaves'} almost no margin (cost over 80% of the sale): ${hi.slice(0, 5).map(o => o.order).join(', ')}.`, 0, 'margin'); });
+  // 8. months that make a loss even counted by sale month
+  try { const sv = saleView(L); L.forEach(({ m }) => { if ((sv.out[m] || 0) < 0) put(m, 'warn', `${M0(m)} makes a loss even when every order is counted in the month it was sold (${N(sv.out[m])}).`, -sv.out[m], 'lossMonth'); }); } catch (e) { }
+  return out;
+}
+const _reviewModel35 = reviewModel;
+reviewModel = function () {
+  const R = _reviewModel35.apply(this, arguments); const cache = {};
+  R.rows.forEach(r => { if (!r.A || r.A.kind !== 'ebay') return; let an = cache[r.a.id]; if (!an) { try { an = cache[r.a.id] = anomalies(r.a); } catch (e) { logErr(e, 'anomalies'); an = cache[r.a.id] = {}; } }
+    (an[r.m] || []).forEach(f => { r.F.push(f); if (f.s === 'bad') r.bad++; else if (f.s === 'warn') r.warn++; }); r.verdict = r.bad ? 'mistakes' : r.warn ? 'check' : 'clean'; });
+  return R;
+};
+
+/* v3.5 — Control room: every account and month on one screen */
+function controlModel() {
+  const rv = reviewModel(); const accts = [...new Set(rv.rows.map(r => r.a.id))].map(id => acctById(id)).filter(Boolean);
+  const months = [...new Set(rv.rows.map(r => r.m))].sort().slice(-6);
+  const cell = {}; rv.rows.forEach(r => { cell[r.a.id + '|' + r.m] = r; });
+  const T = { profit: 0, saleProfit: 0, risk: 0, locked: 0, open: 0, bad: 0, warn: 0, missing: 0, cells: 0 }; const todo = [];
+  const sv = {}; accts.forEach(a => { try { const f = acctFigures(a); if (f) f.months.forEach(c => { sv[a.id + '|' + c.m] = c.saleProfit; }); } catch (e) { } });
+  rv.rows.forEach(r => { if (!months.includes(r.m)) return; const key = r.a.id + '|' + r.m, A = r.A; T.cells++;
+    const held = Object.values(A.holdAmt || {}).reduce((x, v) => x + (v < 0 ? -v : 0), 0), noCostSales = (r.noCost || []).reduce((x, o) => x + (o.gross || 0), 0);
+    r.risk = held + noCostSales + (r.ae && r.ae.extra ? r.ae.extra.reduce((x, e) => x + (e.amount || 0), 0) : 0); r.locked = !!K.locks[key];
+    r.missing = []; if (A.kind === 'ebay') { if (!r.nOr) r.missing.push('Orders report'); if (!r.stm) r.missing.push('bank statement'); if ((r.noCost || []).length && !(activeParts('ae_orders') || []).length) r.missing.push('AliExpress export'); }
+    T.profit += A.profit || 0; T.saleProfit += sv[key] != null ? sv[key] : (A.profit || 0); T.risk += r.risk; if (r.locked) T.locked++; else T.open++; T.bad += r.bad; T.warn += r.warn; T.missing += r.missing.length;
+    r.F.forEach(f => { if (f.s === 'bad' || f.s === 'warn') todo.push({ a: r.a, m: r.m, s: f.s, t: f.t, money: Math.abs(f.money || 0) }); });
+  });
+  todo.sort((x, y) => (x.s === 'bad' ? 0 : 1) - (y.s === 'bad' ? 0 : 1) || y.money - x.money);
+  return { accts, months, cell, T, todo, sv };
+}
+V.control = () => {
+  let C; try { C = controlModel(); } catch (e) { logErr(e, 'control'); return `<div class="card"><h2>Control room</h2><p>Could not build: ${esc(e.message)}</p></div>`; }
+  if (!C.accts.length) return `<div class="card"><h2>Control room</h2><p>No audits yet. Add files or a Drive link and every account and month appears here.</p><button class="btn pri" data-act="goAdd12">Add files</button></div>`;
+  const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const col = r => !r ? 'none' : r.locked ? 'lock' : r.bad ? 'red' : (r.warn || r.missing.length) ? 'amber' : 'green';
+  const lab = { lock: 'Locked', red: 'Mistakes', amber: 'To check', green: 'Clean', none: 'No files' };
+  const tile = (k, v, h) => `<div class="ctile"><span>${k}</span><b>${v}</b>${h ? `<small>${h}</small>` : ''}</div>`;
+  const T = C.T;
+  return `<style>.ctiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:8px 0}.ctile{border:1px solid var(--line,#ddd);border-radius:8px;padding:8px 10px;background:var(--card,#fff)}.ctile span{display:block;font-size:12px;opacity:.75}.ctile b{font-size:18px}.ctile small{display:block;font-size:11px;opacity:.7}
+  .cgrid{width:100%;border-collapse:separate;border-spacing:4px}.cgrid th{font-size:12px;text-align:left;font-weight:600;padding:2px 4px}.cgrid td{vertical-align:top}.cc{display:block;border-radius:8px;padding:6px 8px;min-width:110px;cursor:pointer;border:1px solid transparent;font-size:12px;line-height:1.35;color:inherit;text-decoration:none}
+  .cc.green{background:#e6f4ea;border-color:#9bd3ae}.cc.amber{background:#fff4d6;border-color:#f0cf7a}.cc.red{background:#fde7e7;border-color:#f2a3a3}.cc.lock{background:#e8eef8;border-color:#a9bde0}.cc.none{background:transparent;border:1px dashed #ccc;opacity:.6;cursor:default}.cc b{font-size:13px}
+  @media (prefers-color-scheme:dark){.cc.green{background:#173d24}.cc.amber{background:#3d3214}.cc.red{background:#401c1c}.cc.lock{background:#1c2940}}.cwrap{overflow-x:auto}.ctodo li{margin:4px 0}.ctodo .tag{font-size:11px;padding:1px 6px;border-radius:9px;margin-right:6px}.ctodo .bad{background:#fde7e7;color:#8a1c1c}.ctodo .warn{background:#fff4d6;color:#6b4e00}</style>
+  <div class="card"><h2>Control room</h2><p class="muted">Every account and month in one place. Green = clean, yellow = something to check, red = a mistake, blue = locked. Tap a box to open that audit.</p>
+  <div class="ctiles">${tile('Profit (sale-month view)', N(T.saleProfit), 'payment-month view ' + N(T.profit))}${tile('Money not proven yet', N(T.risk), 'orders without cost, money on hold, unmatched AliExpress')}${tile('Months', T.cells, `${T.locked} locked · ${T.open} open`)}${tile('Mistakes · to check', `${T.bad} · ${T.warn}`)}${tile('Files missing', T.missing)}</div>
+  <div class="cwrap"><table class="cgrid"><thead><tr><th>Account</th>${C.months.map(m => `<th>${esc(MLL(m))}</th>`).join('')}</tr></thead><tbody>
+  ${C.accts.map(a => `<tr><th>${esc(a.name)}<br><small class="muted">${esc(a.platform || a.Platform || '')}</small></th>${C.months.map(m => { const r = C.cell[a.id + '|' + m], c = col(r); if (!r) return `<td><span class="cc none">No files</span></td>`; const sp = C.sv[a.id + '|' + m];
+    return `<td><a class="cc ${c}" data-act="rvOpen" data-a="${esc(a.id)}" data-m="${esc(m)}"><b>${lab[c]}</b><br>Profit ${N(sp != null ? sp : r.A.profit || 0)}${r.risk ? `<br>Not proven ${N(r.risk)}` : ''}${r.bad || r.warn ? `<br>${r.bad ? r.bad + ' mistake' + (r.bad > 1 ? 's' : '') : ''}${r.bad && r.warn ? ' · ' : ''}${r.warn ? r.warn + ' to check' : ''}` : ''}${r.missing.length ? `<br>Missing: ${esc(r.missing.join(', '))}` : ''}</a></td>`; }).join('')}</tr>`).join('')}
+  </tbody></table></div></div>
+  <div class="card"><h2>Do these first (${C.todo.length})</h2>${C.todo.length ? `<ol class="ctodo">${C.todo.slice(0, 40).map(x => `<li><span class="tag ${x.s}">${x.s === 'bad' ? 'Mistake' : 'Check'}</span><b>${esc(x.a.name)} · ${esc(MLL(x.m))}</b>${x.money ? ' · ' + N(x.money) : ''} – ${esc(x.t.replace(/<[^>]+>/g, ''))} <a href="#" data-act="rvOpen" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Open</a></li>`).join('')}</ol>${C.todo.length > 40 ? `<p class="muted">… and ${C.todo.length - 40} more in Data review.</p>` : ''}` : '<p>Nothing to do. Every month is clean.</p>'}</div>`;
+};
+NAV.splice(1, 0, ['control', 'Control room', '◫']);
+GROUPS.find(g => g[0] === 'g_audit')[3].unshift(['control', 'Control room']); VIEW_NAME.control = 'Control room'; if (typeof GO_HELP !== 'undefined') GO_HELP.control = 'Control room: every account and month on one screen, with what to do first.';
+
+/* v3.5 — one-click suggestions for orders without a cost (the answer is remembered; it can be taken back) */
+function costSuggest(a) {
+  const L = allAudits().filter(x => x.a.id === a.id && x.A && x.A.kind === 'ebay'); const allO = L.flatMap(x => (x.A.orders || []).map(o => Object.assign({ _m: x.m }, o)));
+  const sold = allO.filter(o => o.qty > 0 && o.date), refd = new Set(allO.filter(o => (o.refund || 0) < 0 && o.rpct >= 99).map(o => o.order));
+  const need = sold.filter(o => o.cost == null && !refd.has(o.order)); if (!need.length) return [];
+  const used = new Set(); sold.forEach(o => String(o.ae || '').split(/\s*\+\s*/).forEach(x => x && used.add(x)));
+  const ae = []; activeParts('ae_orders').forEach(p => (p.rows || []).forEach(r => { if (!used.has(String(r.ae))) ae.push(r); }));
+  const no = K.prefs.mcostNo || {}, n4 = v => AD.norm(v || '').slice(0, 4), key5 = t => (t || '').toLowerCase().split(/\s+/).slice(0, 5).join(' ');
+  const out = [];
+  need.forEach(o => {
+    const opc = AD.norm(o.pc || ''), onm = AD.norm(o.buyer || '');
+    let best = null; ae.forEach(r => { if (no[o.order + '|' + r.ae]) return; const dd = (new Date(r.date) - new Date(o.date)) / 864e5; if (!(dd >= -3 && dd <= 30)) return; let sc = 0, why = [];
+      if (opc && r.pc && AD.norm(r.pc) === opc) { sc += 50; why.push('same postcode'); } if (onm && r.buyer && AD.norm(r.buyer) === onm) { sc += 40; why.push('same buyer name'); } else if (onm && r.buyer && n4(r.buyer) === onm.slice(0, 4)) { sc += 15; why.push('similar buyer name'); }
+      sc += Math.max(0, 10 - Math.abs(dd) / 3); if (r.amount && o.gross && r.amount <= o.gross) sc += 5; else if (r.amount > o.gross) { sc -= 10; why.push('costs more than the sale'); }
+      if (sc >= 50 && (!best || sc > best.sc)) best = { sc, r, why: why.join(', ') + `, ${Math.round(dd)} day${Math.abs(Math.round(dd)) === 1 ? '' : 's'} after the sale` }; });
+    if (best) { out.push({ o, kind: 'ae', ae: best.r.ae, cost: best.r.amount, sure: Math.min(99, Math.round(best.sc)), why: `AliExpress order ${best.r.ae} (${best.r.date}, ${best.r.buyer || 'no name'}) – ${best.why}` }); return; }
+    const same = sold.filter(x => x.cost != null && x.order !== o.order && key5(x.title) === key5(o.title) && x.qty > 0).map(x => x.cost / x.qty).sort((x, y) => x - y);
+    if (same.length && !no[o.order + '|same']) { const med = Math.round(same[Math.floor(same.length / 2)] * o.qty); out.push({ o, kind: 'same', ae: '', cost: med, sure: Math.min(80, 40 + same.length * 5), why: `the same product cost ${fmt(Math.round(same[Math.floor(same.length / 2)]))} a unit on ${same.length} other order${same.length > 1 ? 's' : ''}` }); }
+  });
+  return out.sort((x, y) => y.sure - x.sure);
+}
+function sugCard() {
+  const accts = [...new Set(allAudits().filter(x => x.A && x.A.kind === 'ebay').map(x => x.a.id))].map(acctById).filter(Boolean);
+  const S2 = accts.flatMap(a => { try { return costSuggest(a).map(x => Object.assign({ a }, x)); } catch (e) { logErr(e, 'suggest'); return []; } });
+  const mine = Object.entries(K.prefs.mcost || {});
+  if (!S2.length && !mine.length) return '';
+  return `<div class="card"><h2>Quick fixes (${S2.length})</h2><p class="muted">Orders without a cost, with the most likely answer. "Use it" sets the cost; the audit is worked out again at once. You can take it back below.</p>
+  ${S2.length ? `<table class="tbl"><thead><tr><th>Order</th><th>Sold</th><th class="r">Sale</th><th>Suggestion</th><th class="r">Cost</th><th>Sure</th><th></th></tr></thead><tbody>${S2.slice(0, 60).map(x => `<tr><td>${esc(x.o.order)}<br><small class="muted">${esc(x.a.name)}</small></td><td>${esc(x.o.date)}</td><td class="r">${fmt(x.o.gross)}</td><td>${esc(x.why)}</td><td class="r">${fmt(x.cost)}</td><td>${x.sure}%</td><td style="white-space:nowrap"><button class="btn sm pri" data-act="sugUse" data-o="${esc(x.o.order)}" data-c="${x.cost}" data-ae="${esc(x.ae)}" data-w="${esc(x.kind === 'ae' ? 'AliExpress match' : 'same product')}">Use it</button> <button class="btn sm" data-act="sugNo" data-o="${esc(x.o.order)}" data-ae="${esc(x.ae || 'same')}">Not this</button></td></tr>`).join('')}</tbody></table>` : '<p>No suggestion left. Orders still without a cost need the AliExpress export, VA sheet or stock list.</p>'}
+  ${mine.length ? `<details><summary>Your cost choices (${mine.length})</summary><table class="tbl"><tbody>${mine.map(([o, v]) => `<tr><td>${esc(o)}</td><td class="r">${fmt(v.cost)}</td><td>${esc(v.why || '')}${v.ae ? ' · ' + esc(v.ae) : ''}</td><td><small class="muted">${esc(v.by || '')} ${esc((v.at || '').slice(0, 10))}</small></td><td><button class="btn sm" data-act="sugUndo" data-o="${esc(o)}">Take back</button></td></tr>`).join('')}</tbody></table></details>` : ''}</div>`;
+}
+Object.assign(ACT, {
+  sugUse: el => { const d = el.dataset; K.prefs.mcost = K.prefs.mcost || {}; K.prefs.mcost[d.o] = { cost: +d.c, ae: d.ae || '', why: d.w, by: K.prefs.viewAs || K.prefs.owner || '', at: new Date().toISOString() }; if (typeof changeLog === 'function') changeLog('cost', d.o, null, +d.c, d.w); save('prefs'); invalidate(); toast(`Cost ${fmt(+d.c)} set for ${d.o}.`); render(); },
+  sugNo: el => { const d = el.dataset; K.prefs.mcostNo = K.prefs.mcostNo || {}; K.prefs.mcostNo[d.o + '|' + d.ae] = 1; save('prefs'); render(); },
+  sugUndo: el => { const d = el.dataset; const old = (K.prefs.mcost || {})[d.o]; delete K.prefs.mcost[d.o]; if (typeof changeLog === 'function' && old) changeLog('cost', d.o, old.cost, null, 'taken back'); save('prefs'); invalidate(); toast('Taken back.'); render(); }
+});
+const _vcontrol35 = V.control; V.control = function () { const h = _vcontrol35.apply(this, arguments); let q = ''; try { q = sugCard(); } catch (e) { logErr(e, 'sugCard'); } return h.replace('<div class="card"><h2>Do these first', q + '<div class="card"><h2>Do these first'); };
+
+/* v3.5 — approval (prepared by → approved by), change log, change after lock, partner statement */
+function changeLog(kind, ref, oldV, newV, why) { const f = v => v == null ? '–' : typeof v === 'number' ? fmt(v) : String(v); log(`Change · ${kind} · ${ref}: ${f(oldV)} → ${f(newV)}${why ? ' (' + why + ')' : ''} · by ${K.prefs.viewAs || K.prefs.owner}`); }
+K.ready = K.ready || {};
+const _lock35 = ACT.lock;
+ACT.lock = function () {
+  const k = S.acct + '|' + S.month, role = K.prefs.viewAs || 'Owner';
+  if (role !== 'Owner') { K.prefs.ready = K.prefs.ready || {}; K.prefs.ready[k] = { by: role, at: new Date().toISOString() }; save('prefs'); log(`Marked ready for approval: ${k} by ${role}`); toast('Marked ready. The Owner approves and locks it.'); render(); return; }
+  return _lock35.apply(this, arguments);
+};
+const _doLock35 = doLock;
+doLock = async function (note) { const k = S.acct + '|' + S.month, rd = (K.prefs.ready || {})[k]; const r = await _doLock35.apply(this, arguments); if (K.locks[k]) { K.locks[k].prepared = rd || null; K.locks[k].approvedBy = K.prefs.owner; try { const f = acctFigures(acctById(S.acct)); const c = f && f.months.find(x => x.m === S.month); if (c) K.locks[k].saleProfit = c.saleProfit; } catch (e) { } save('locks'); if (K.prefs.ready) { delete K.prefs.ready[k]; save('prefs'); } } return r; };
+// a locked month whose numbers changed afterwards is a mistake until looked at
+const _anom35 = anomalies;
+anomalies = function (a) {
+  const out = _anom35.apply(this, arguments);
+  allAudits().filter(x => x.a.id === a.id && x.A && x.A.sums).forEach(({ m, A }) => { const lk = K.locks[a.id + '|' + m]; if (!lk) { const rd = (K.prefs.ready || {})[a.id + '|' + m]; if (rd) (out[m] = out[m] || []).push({ s: 'warn', t: `Ready for approval (prepared by ${rd.by}, ${rd.at.slice(0, 10)}). The Owner checks and locks it.`, money: 0, kind: 'ready' }); return; }
+    const dP = (A.profit || 0) - (lk.profit || 0), dN = (A.sums.net || 0) - (lk.net || 0);
+    if (Math.abs(dP) > 0 || Math.abs(dN) > 0) (out[m] = out[m] || []).push({ s: 'bad', t: `Changed after it was locked on ${String(lk.at).slice(0, 10)}: profit was ${fmt(lk.profit || 0)}, now ${fmt(A.profit || 0)}; eBay net was ${fmt(lk.net || 0)}, now ${fmt(A.sums.net || 0)}. Find what changed (new file or new cost) and lock it again.`, money: Math.abs(dP), kind: 'afterLock' }); });
+  return out;
+};
+// partner statement: what each person gets, month by month, from the same audit numbers
+function partnerHTML(a) {
+  const F = acctFigures(a); if (!F) return null; const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const per = F.months.map(c => { const lk = K.locks[a.id + '|' + c.m]; const sp = splitCalc(a, c.saleProfit, lk || null, c.m); return { c, lk, sp }; });
+  const people = {}; per.forEach(({ c, sp }) => sp.rows.forEach(r => r.each.forEach(e => { (people[e.who] = people[e.who] || {})[c.m] = ((people[e.who] || {})[c.m] || 0) + e.amt; })));
+  const ms = F.months.map(c => c.m), first = MLL(ms[0]), last = MLL(ms[ms.length - 1]);
+  const row = (l, f, b) => `<tr${b ? ' class="b"' : ''}><td>${l}</td>${per.map(f).map(v => `<td class="r">${v}</td>`).join('')}<td class="r">${f.tot}</td></tr>`;
+  const sum = k => per.reduce((s, x) => s + k(x), 0);
+  const mk = (l, g, b) => `<tr${b ? ' class="b"' : ''}><td>${l}</td>${per.map(x => `<td class="r">${N(g(x))}</td>`).join('')}<td class="r">${N(sum(g))}</td></tr>`;
+  const open = per.filter(x => !x.lk).length;
+  return `<div class="rptwm">${LOGO_SVG}</div><div class="rpthead"><span class="lg">${LOGO_SVG}</span><div><h1>Partner statement · ${esc(a.name)} · ${esc(first === last ? first : first.split(' ')[0] + ' to ' + last)}</h1><div class="sm">Prepared ${esc(new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }))} from the audit of this account. Profit is counted in the month each order was sold (sale-month view).</div></div></div>
+  <div class="box ${open ? 'warn' : 'ok'}"><b>${open ? `${open} of ${per.length} month${per.length > 1 ? 's are' : ' is'} not locked yet: these amounts are provisional until the Owner approves them.` : 'Every month is approved and locked.'}</b></div>
+  <h2>1. Profit and shares</h2><table><thead><tr><th></th>${ms.map(m => `<th class="r">${esc(MLL(m).split(' ')[0])}</th>`).join('')}<th class="r">Total</th></tr></thead><tbody>
+  ${mk('Sales (buyers paid)', x => x.c.gross)}${mk('eBay net', x => x.c.net)}${mk('Cost of goods (after AliExpress refunds)', x => x.c.cogs + x.c.aeRef)}${mk('Profit (sale-month view)', x => x.c.saleProfit, 1)}${mk('Expenses', x => -x.sp.exp)}
+  ${Object.entries(people).map(([w, v]) => `<tr><td>${esc(w)}</td>${ms.map(m => `<td class="r">${N(v[m] || 0)}</td>`).join('')}<td class="r">${N(Object.values(v).reduce((s, y) => s + y, 0))}</td></tr>`).join('')}
+  ${mk('Left for the business', x => x.sp.left, 1)}</tbody></table>
+  <h2>2. Status of each month</h2><table><thead><tr><th>Month</th><th>Status</th><th>Prepared by</th><th>Approved by</th></tr></thead><tbody>${per.map(x => `<tr><td>${esc(MLL(x.c.m))}</td><td>${x.lk ? 'Locked ' + esc(String(x.lk.at).slice(0, 10)) : 'Open'}</td><td>${esc(x.lk && x.lk.prepared ? x.lk.prepared.by : (K.prefs.ready || {})[a.id + '|' + x.c.m] ? K.prefs.ready[a.id + '|' + x.c.m].by : '–')}</td><td>${esc(x.lk ? (x.lk.approvedBy || x.lk.by || '') : '–')}</td></tr>`).join('')}</tbody></table>
+  <p class="sm">Shares follow the split set for this account (Accounts › profit split). The full audit report with every check is a separate PDF.</p><p class="sm">${esc(stamp())}</p>`;
+}
+function partnerText(a) {
+  const F = acctFigures(a); if (!F) return ''; const lines = [`*${a.name} – profit statement*`];
+  F.months.forEach(c => { const lk = K.locks[a.id + '|' + c.m]; const sp = splitCalc(a, c.saleProfit, lk || null, c.m); lines.push(`\n*${MLL(c.m)}*${lk ? ' (approved)' : ' (provisional)'}\nSales ${fmt(c.gross)} · profit ${fmt(c.saleProfit)}${sp.exp ? ' · expenses ' + fmt(sp.exp) : ''}`); sp.rows.forEach(r => r.each.forEach(e => lines.push(`${e.who}: ${fmt(e.amt)}`))); });
+  lines.push(`\nTotal profit ${fmt(F.total.saleProfit)} (counted in the month each order was sold).`); return lines.join('\n');
+}
+Object.assign(ACT, {
+  partnerPdf: el => { const a = acctById(el.dataset.a); const h = a && partnerHTML(a); if (!h) return toast('No audit for this account yet.'); printReportFrame(`<!doctype html><html><head><meta charset="utf-8"><title>${esc('Partner statement · ' + a.name)}</title><style>${RPT_CSS}</style></head><body><div class="rptbody">${h}</div></body></html>`); },
+  partnerWa: async el => { const a = acctById(el.dataset.a); const t = a && partnerText(a); if (!t) return; try { await navigator.clipboard.writeText(t); toast('Copied. Paste it in WhatsApp.'); } catch (e) { layer(`<div class="card"><h2>Copy this</h2><textarea style="width:100%;height:300px">${esc(t)}</textarea></div>`); } },
+  acctPdf: el => { S.acct = el.dataset.a; const L = allAudits().filter(x => x.a.id === el.dataset.a); if (L.length) S.month = L[L.length - 1].m; ACT.print(); }
+});
+const _vcontrol35b = V.control; V.control = function () { let h = _vcontrol35b.apply(this, arguments);
+  return h.replace(/<tr><th>([^<]*)<br><small class="muted">([^<]*)<\/small><\/th>/g, (all, nm, pl) => { const a = (K.acc || []).find(x => esc(x.name) === nm); if (!a) return all; return `<tr><th>${nm}<br><small class="muted">${pl}</small><div class="row" style="gap:4px;margin-top:4px;flex-wrap:wrap"><button class="btn sm" data-act="acctPdf" data-a="${esc(a.id)}">Report PDF</button><button class="btn sm" data-act="partnerPdf" data-a="${esc(a.id)}">Partner statement</button><button class="btn sm" data-act="partnerWa" data-a="${esc(a.id)}">WhatsApp text</button></div></th>`; }); };
+
+/* v3.5 — automation: folders you gave once are checked again by themselves; missing files are asked for */
+const _linkGo35 = linkGo;
+linkGo = async function (text, hint) {
+  if (!(hint && hint.quiet)) { try { const L = linksIn(text || ''); if (L.length) { K.prefs.watch = K.prefs.watch || []; L.forEach(l => { if (!K.prefs.watch.some(w => w.l === l)) K.prefs.watch.push({ l, at: new Date().toISOString(), last: null }); }); K.prefs.watch = K.prefs.watch.slice(-30); save('prefs'); } } catch (e) { } }
+  return _linkGo35.apply(this, arguments);
+};
+async function watchRun(force) {
+  const W = (K.prefs.watch || []).filter(w => !w.off); if (!W.length || LN.busy || !DRV.mcp || (typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk())) return 0;
+  if (!force && $('#layer') && $('#layer').innerHTML.trim()) return 0;
+  const n0 = FILES.length;
+  for (const w of W) { if (!force && w.last && Date.now() - new Date(w.last) < 25 * 60000) continue; try { await _linkGo35(w.l, { quiet: true }); w.last = new Date().toISOString(); } catch (e) { logErr(e, 'watch'); } }
+  save('prefs'); const got = FILES.length - n0; if (got > 0) { invalidate(); toast(`${got} new file${got > 1 ? 's' : ''} found in your Drive folders and audited.`); if (S.view === 'control' || S.view === 'home' || S.view === 'review') render(); }
+  return got;
+}
+setInterval(() => watchRun(false), 30 * 60000); setTimeout(() => watchRun(false), 90000);
+ACT.watchNow = async () => { toast('Checking your Drive folders…'); const n = await watchRun(true); if (!n) toast('No new files.'); };
+ACT.watchOff = el => { const w = (K.prefs.watch || []).find(x => x.l === el.dataset.l); if (w) { w.off = !w.off; save('prefs'); render(); } };
+// files that should be there but are not (the month just closed)
+function missingFiles() {
+  const now = new Date(), prev = new Date(now.getFullYear(), now.getMonth() - 1, 15).toISOString().slice(0, 7), prev2 = new Date(now.getFullYear(), now.getMonth() - 2, 15).toISOString().slice(0, 7);
+  const L = allAudits().filter(x => x.A && x.A.sums); const out = []; const RV = reviewModel();
+  const accts = [...new Set(L.filter(x => x.m === prev2 || x.m === prev).map(x => x.a.id))].map(acctById).filter(Boolean);
+  accts.forEach(a => { const cur = L.find(x => x.a.id === a.id && x.m === prev); const need = [];
+    if (!cur) need.push('eBay Transaction report', 'eBay Orders report'); else { const A = cur.A; if (A.kind === 'ebay' && !A.orMatch) need.push('eBay Orders report'); if (A.kind === 'ebay' && (A.orders || []).some(o => o.qty > 0 && o.cost == null && !(o.rpct >= 99))) need.push('AliExpress export (orders without cost)'); }
+    const stm = RV.rows.some(r => r.a.id === a.id && r.m === prev && r.stm); if (!stm) need.push('bank / Wise statement');
+    if (need.length) out.push({ a, m: prev, need }); });
+  return out;
+}
+function missingText(M) { return M.length ? `Files needed for ${MLL(M[0].m)}:\n` + M.map(x => `• ${x.a.name}${x.a.va ? ' (' + x.a.va + ')' : ''}: ${x.need.join(', ')}`).join('\n') + `\nPlease put them in the Drive folder. Thank you.` : ''; }
+ACT.missingCopy = async () => { const t = missingText(missingFiles()); try { await navigator.clipboard.writeText(t); toast('Copied. Paste it in WhatsApp for the team.'); } catch (e) { layer(`<div class="card"><h2>Copy this</h2><textarea style="width:100%;height:240px">${esc(t)}</textarea></div>`); } };
+function homeControlCard() {
+  let C; try { C = controlModel(); } catch (e) { return ''; } if (!C.accts.length) return '';
+  const M = (() => { try { return new Date().getDate() >= 3 ? missingFiles() : []; } catch (e) { return []; } })();
+  const T = C.T, N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `<div class="card"><div class="row between"><h2>Control room</h2><button class="btn sm pri" data-go="control">Open</button></div>
+  <p>${T.cells} month${T.cells === 1 ? '' : 's'} · <b>${T.bad}</b> mistake${T.bad === 1 ? '' : 's'} · <b>${T.warn}</b> to check · money not proven yet <b>${N(T.risk)}</b> · profit ${N(T.saleProfit)}</p>
+  ${C.todo[0] ? `<p class="muted">First: ${esc(C.todo[0].a.name)} · ${esc(MLL(C.todo[0].m))} – ${esc(C.todo[0].t.replace(/<[^>]+>/g, '').slice(0, 160))}</p>` : ''}
+  ${M.length ? `<p><b>Files still missing for ${esc(MLL(M[0].m))}:</b> ${M.map(x => `${esc(x.a.name)} (${esc(x.need.join(', '))})`).join('; ')} <button class="btn sm" data-act="missingCopy">Copy message for the team</button></p>` : ''}
+  ${(K.prefs.watch || []).length ? `<p class="muted">${(K.prefs.watch || []).filter(w => !w.off).length} Drive folder${(K.prefs.watch || []).length > 1 ? 's are' : ' is'} checked for new files every 30 minutes while the tool is open. <a href="#" data-act="watchNow">Check now</a></p>` : ''}</div>`;
+}
+const _vhome35 = V.home; V.home = function () { let c = ''; try { c = homeControlCard(); } catch (e) { logErr(e, 'homeControl'); } return c + _vhome35.apply(this, arguments); };
+// Settings: what can run by itself and what still needs a key from you
+function autoCard() {
+  const W = K.prefs.watch || [];
+  const st = (ok, t) => `<span class="pill p-${ok ? 'ok' : 'warn'}">${ok ? 'On' : 'Needs you'}</span> ${t}`;
+  return `<div class="card"><h2>Automatic data</h2><ul class="list" style="list-style:none;padding-left:0">
+  <li>${st(W.length > 0, `Drive folders checked again every 30 minutes while the tool is open (${W.filter(w => !w.off).length} folder${W.length === 1 ? '' : 's'}).`)} ${W.map(w => `<br><small>${esc(w.l.slice(0, 70))} · last check ${w.last ? esc(w.last.slice(0, 16).replace('T', ' ')) : 'not yet'} <a href="#" data-act="watchOff" data-l="${esc(w.l)}">${w.off ? 'Turn on' : 'Turn off'}</a></small>`).join('')}</li>
+  <li>${st(true, 'Missing files listed on Home from the 3rd of each month, with a message to copy for the team.')}</li>
+  <li>${st(false, '<b>eBay reports without downloading</b> – needs your eBay developer keys (developer.ebay.com → Application keys, Production). The keys are kept in the stay-connected helper, never in the tool.')}</li>
+  <li>${st(false, '<b>Wise statement by itself</b> – needs a read-only Wise API token (Wise → Settings → API tokens → Read only).')}</li>
+  <li>${st(false, '<b>AliExpress costs from your email</b> – needs Gmail read permission for the AliExpress order emails.')}</li></ul>
+  <p class="muted">Until these are connected, the AliExpress export, the bank statement and the eBay reports are read from the Drive folder by themselves.</p></div>`;
+}
+if (V.settings) { const _vset35 = V.settings; V.settings = function () { let c = ''; try { c = autoCard(); } catch (e) { } return c + _vset35.apply(this, arguments); }; }
 </script>
 </body></html>
