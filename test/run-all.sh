@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Release gate: every check must pass before a new version goes out.
+# Optional: AD_PRIVATE=/folder/with/real/files+expected.json (kept outside the repo; may be several, separated by :)
+set -u; cd "$(dirname "$0")/.."; export NODE_PATH="${NODE_PATH:-$(npm root -g)}"; F=0
+step() { echo "== $1"; shift; if "$@"; then echo "   ok"; else echo "   FAILED"; F=1; fi; }
+step "script syntax" node -e "const s=require('fs').readFileSync('index.html','utf8');let b=0;[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach(x=>{try{new Function(x[1])}catch(e){console.log(e.message);b=1}});process.exit(b)"
+step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && git diff --quiet -- test/golden/expected.json'
+step "screens and readers" node test/review.test.js
+step "golden test (fake data)" node test/golden.test.js
+for d in $(echo "${AD_PRIVATE:-}" | tr ':' ' '); do step "golden test ($d)" node test/golden.test.js "$d"; done
+[ $F = 0 ] && echo "RELEASE GATE: ALL PASS" || { echo "RELEASE GATE: FAILED – do not release"; exit 1; }

@@ -4701,13 +4701,20 @@ function saleView(L) {
   const orphan = {}; by.forEach((x, k) => { if (!x.sm) orphan[k] = x.net; });
   return { out, orphan };
 }
+function monthCols(A) { const z = (A, k) => (A.sums[k] || 0); const fo = -(z(A, 'fvf') + z(A, 'reg') + z(A, 'inad') + z(A, 'below') + z(A, 'intl')), ads = -(z(A, 'ads') - z(A, 'adsCredit')), cr = z(A, 'feeCredits') + z(A, 'fvfCreditStandalone'), ins = -z(A, 'insertion'), sub = -z(A, 'subscription'), po = -z(A, 'postage');
+    const known = z(A, 'gross') + z(A, 'refunds') + z(A, 'claims') + z(A, 'disputes') + fo + cr + ads + ins + sub + po, other = z(A, 'net') - known;
+    return { orders: z(A, 'orders'), units: z(A, 'units'), gross: z(A, 'gross'), refunds: z(A, 'refunds'), claims: z(A, 'claims') + z(A, 'disputes'), fo, cr, ads, ins, sub, po, other, net: z(A, 'net'), cogs: -(A.cogs || 0), aeRef: A.supplierRefunds || 0, profit: A.profit || 0 }; }
+function acctFigures(a) {
+  const L = acctMonths(a); if (!L.length) return null; const sv = saleView(L);
+  const months = L.map(x => Object.assign({ m: x.m }, monthCols(x.A), { saleProfit: sv.out[x.m] || 0 }));
+  const total = {}; Object.keys(months[0]).forEach(k => { if (k !== 'm') total[k] = months.reduce((s, c) => s + c[k], 0); });
+  return { months, total };
+}
 function reportAcct(a, word) {
   const L = acctMonths(a); if (!L.length) return null;
   const P = v => fmt(v), N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const ms = L.map(x => x.m), z = (A, k) => (A.sums[k] || 0);
-  const colv = A => { const fo = -(z(A, 'fvf') + z(A, 'reg') + z(A, 'inad') + z(A, 'below') + z(A, 'intl')), ads = -(z(A, 'ads') - z(A, 'adsCredit')), cr = z(A, 'feeCredits') + z(A, 'fvfCreditStandalone'), ins = -z(A, 'insertion'), sub = -z(A, 'subscription'), po = -z(A, 'postage');
-    const known = z(A, 'gross') + z(A, 'refunds') + z(A, 'claims') + z(A, 'disputes') + fo + cr + ads + ins + sub + po, other = z(A, 'net') - known;
-    return { orders: z(A, 'orders'), units: z(A, 'units'), gross: z(A, 'gross'), refunds: z(A, 'refunds'), claims: z(A, 'claims') + z(A, 'disputes'), fo, cr, ads, ins, sub, po, other, net: z(A, 'net'), cogs: -(A.cogs || 0), aeRef: A.supplierRefunds || 0, profit: A.profit || 0 }; };
+  const colv = monthCols;
   const C = L.map(x => colv(x.A)), T = {}; Object.keys(C[0]).forEach(k => T[k] = C.reduce((s, c) => s + c[k], 0));
   const sv = saleView(L), saleP = ms.map(m => sv.out[m] || 0), saleT = saleP.reduce((x, y) => x + y, 0);
   const rv = reviewModel(), rows = rv.rows.filter(r => r.a.id === a.id && ms.includes(r.m));
