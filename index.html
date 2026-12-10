@@ -595,9 +595,9 @@ R.push({
     const rows = sh.rows, hi = headerRow(rows, r => findCol(r.map(String), ['Order ID', 'Order Number', 'AliExpress Order ID', 'Supplier Order Number', 'AE Order No']) > -1, 15), H = rows[hi].map(String);
     const bi = findCol(H, ['Buyer full name', 'Contact name', 'Receiver name', 'Buyer name']), pi = findCol(H, ['Buyer postcode', 'Postcode', 'Zip', 'Post code', 'Zip code']), ri = findCol(H, ['Refund / dispute status', 'Refund status', 'Dispute status']), ipi = findCol(H, ['Item price']), iqi = findCol(H, ['Item quantity']);
     const oi = findCol(H, ['Order ID', 'Order Number', 'AliExpress Order ID', 'Supplier Order Number', 'AE Order No']), ai = findCol(H, ['Order Amount', 'Total', 'Amount', 'Order total', 'Cost', 'Product cost']), di = findCol(H, ['Order date', 'Order time', 'Date', 'Created']), si = findCol(H, ['Status', 'Order status']), ei = findCol(H, ['eBay order', 'Store order', 'Platform order', 'Store Order Number']);
-    const out = [];
+    const li = findCol(H, ['Buyer account', 'Account', 'Login']); const out = [];
     const by = {};
-    for (let r = hi + 1; r < rows.length; r++) { const row = rows[r] || []; const id = String(row[oi] || '').replace(/\D/g, ''); if (id.length < 12) continue; let x = by[id]; if (!x) { x = by[id] = { ae: id, amount: P(row[ai]), items: 0, date: parseDate(row[di]), status: si > -1 ? String(row[si] || '') : '', refund: ri > -1 ? String(row[ri] || '') : '', buyer: bi > -1 ? String(row[bi] || '') : '', pc: pi > -1 ? norm(row[pi]) : '', order: ei > -1 ? cleanOrder(row[ei]) : null }; out.push(x); } if (ipi > -1) x.items += Math.round((num(row[ipi]) || 0) * (num(row[iqi]) || 1) * 100); }
+    for (let r = hi + 1; r < rows.length; r++) { const row = rows[r] || []; const id = String(row[oi] || '').replace(/\D/g, ''); if (id.length < 12) continue; let x = by[id]; if (!x) { x = by[id] = { ae: id, amount: P(row[ai]), items: 0, date: parseDate(row[di]), status: si > -1 ? String(row[si] || '') : '', refund: ri > -1 ? String(row[ri] || '') : '', buyer: bi > -1 ? String(row[bi] || '') : '', pc: pi > -1 ? norm(row[pi]) : '', order: ei > -1 ? cleanOrder(row[ei]) : null, login: li > -1 ? String(row[li] || '').trim().toLowerCase() : '' }; out.push(x); } if (ipi > -1) x.items += Math.round((num(row[ipi]) || 0) * (num(row[iqi]) || 1) * 100); }
     out.forEach(x => { if (!x.amount && x.items) x.amount = x.items; });
     return { rows: out, count: out.length, aside: [], unusedCols: [] };
   }
@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.5.0';
+const APPV = '3.5.1';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -1251,6 +1251,10 @@ function siblings(f) { const placed = f.parts.filter(p => !p.waiting && p.acct &
 function replaceWaiting() {
   let ch = 0;
   FILES.forEach(f => f.parts.forEach(p => { if (p.monthGuess && p.acct) { const m = latestMonth(p.acct); if (m && m !== p.month) { p.month = m; p.monthGuess = false; ch++; DB.put('files', f.id, f); } } }));
+  // pictures and statements without a seller ID go to the account whose eBay reports sit in the same folder
+  FILES.forEach(f => { if (!f.path) return; f.parts.filter(p => ['screenshot', 'pdf', 'stmt_image'].includes(p.kind) && (p.waiting || p.placedBy === 'best guess') && !p.userSet).forEach(p => {
+    const acs = new Set(); FILES.forEach(g => { if (g !== f && g.path === f.path) g.parts.forEach(q => { if (q.acct && q.acct !== '*' && acctById(q.acct) && /ebay|txn|orders|amazon|etsy|tiktok/i.test(q.kind || '')) acs.add(q.acct); }); });
+    if (acs.size === 1) { const id = [...acs][0]; if (p.acct !== id || p.waiting) { const oldK = p.acct + '|' + p.month; if (p.acct && K.shots[oldK] && K.shots[oldK].auto && !K.locks[oldK]) { delete K.shots[oldK]; f.ocr = null; } else if (p.kind === 'screenshot') f.ocr = null; p.acct = id; p.waiting = false; p.check = false; p.placedBy = 'same folder as its eBay reports'; if (p.monthGuess) { const lm = latestMonth(id); if (lm) p.month = lm; } ch++; DB.put('files', f.id, f); } else if (p.placedBy === 'best guess') { p.placedBy = 'same folder as its eBay reports'; p.check = false; ch++; DB.put('files', f.id, f); } } }); });
   FILES.forEach(f => { if (!f.parts.some(p => p.waiting)) return; f.parts.filter(p => p.waiting).forEach(p => { const a = p.rows ? acctByOrders(p.rows.map(r => r.order).filter(Boolean)) : null; if (a) { p.acct = a.id; p.waiting = false; p.placedBy = 'order numbers match its eBay reports'; ch++; } }); ch += siblings(f); if (ch) DB.put('files', f.id, f); });
   return ch;
 }
@@ -4535,6 +4539,9 @@ function reviewModel() {
   R.ae.total = aeU.length; R.ae.dups = aeRows.length - aeU.length;
   aeU.forEach(r => { const m = (r.date || '').slice(0, 7) || 'no date'; const b = R.ae.byMonth[m] = R.ae.byMonth[m] || { n: 0, used: 0, extra: [] }; b.n++; if (usedAE.has(String(r.ae))) { b.used++; R.ae.usedN++; } else { b.extra.push(r); R.ae.extra.push(r); } });
   const aeAccts = new Set(); L.forEach(({ a, A }) => { if ((A.orders || []).some(o => o.costSrc === 'AliExpress export')) aeAccts.add(a.id); }); R.ae.accts = aeAccts.size;
+  { const usedBy = {}; L.forEach(({ a, A }) => (A.orders || []).forEach(o => String(o.ae || '').split(/\s*\+\s*/).forEach(id => { if (id) usedBy[id] = a.id; }))); const loginAcct = {}; aeU.forEach(r => { const ac = usedBy[String(r.ae)]; if (ac && r.login) { (loginAcct[r.login] = loginAcct[r.login] || {})[ac] = ((loginAcct[r.login] || {})[ac] || 0) + 1; } });
+    const best = lg => { const c = loginAcct[lg]; if (!c) return null; const e = Object.entries(c).sort((x, y) => y[1] - x[1]); return e[0][0]; };
+    R.ae.extraBy = {}; R.ae.extra.forEach(r => { const ac = (r.login && best(r.login)) || (aeAccts.size === 1 ? [...aeAccts][0] : null); r._acct = ac; if (ac) (R.ae.extraBy[ac] = R.ae.extraBy[ac] || []).push(r); }); }
   L.forEach(({ a, m, A }) => {
     const O = A.orders || [], sold = O.filter(o => o.qty > 0 && o.date), F = [];
     const om = A.orMatch || {}, onlyTxn = om.onlyTxn || [], onlyOr = om.onlyOr || [];
@@ -4733,7 +4740,7 @@ function reportAcct(a, word) {
   const aeSold = sold.filter(o => o.costSrc === 'AliExpress export').length, aeUsed = L.reduce((s, x) => s + ((x.A.aeMatch && x.A.aeMatch.used) || 0), 0);
   const stmAny = rows.some(r => r.stm);
   const nNo = noCost.length, aeEarly = aeMin ? noCost.filter(o => o.date < aeMin).length : 0;
-  const open = Object.entries(holdOpen), extra = (rv.ae.accts === 1 ? rv.ae.extra : []).filter(r => r.date >= ms[0] + '-01' && r.date <= ms[ms.length - 1] + '-31' || !r.date);
+  const open = Object.entries(holdOpen), extra = ((rv.ae.extraBy || {})[a.id] || (rv.ae.accts === 1 ? rv.ae.extra : [])).filter(r => r.date >= ms[0] + '-01' && r.date <= ms[ms.length - 1] + '-31' || !r.date);
   const bad = nNo > 0 || onlyT + onlyO > 0 || mathBad > 0 || cashBad, partial = bad || extra.length || open.length || !stmAny;
   const verdict = `${mathBad || cashBad || onlyT + onlyO ? 'The eBay side has mistakes.' : 'The eBay side is clean and every number ties to the penny.'} ${partial ? 'The audit is not complete yet: ' + [nNo ? `${nNo} order${nNo > 1 ? 's have' : ' has'} no cost` : '', extra.length ? `${extra.length} AliExpress order${extra.length > 1 ? 's belong' : ' belongs'} to no eBay order` : '', open.length ? `${N(-holdT)} is on hold` : '', !stmAny ? 'no bank statement was supplied' : ''].filter(Boolean).join(', ') + '.' : 'Nothing is open.'}`;
   const first = MLL(ms[0]), last = MLL(ms[ms.length - 1]);
@@ -4877,10 +4884,10 @@ function controlModel() {
   const sv = {}; accts.forEach(a => { try { const f = acctFigures(a); if (f) f.months.forEach(c => { sv[a.id + '|' + c.m] = c.saleProfit; }); } catch (e) { } });
   rv.rows.forEach(r => { if (!months.includes(r.m)) return; const key = r.a.id + '|' + r.m, A = r.A; T.cells++;
     const held = Object.values(A.holdAmt || {}).reduce((x, v) => x + (v < 0 ? -v : 0), 0), noCostSales = (r.noCost || []).reduce((x, o) => x + (o.gross || 0), 0);
-    r.risk = held + noCostSales + (r.ae && r.ae.extra ? r.ae.extra.reduce((x, e) => x + (e.amount || 0), 0) : 0); r.locked = !!K.locks[key];
+    r.risk = held + noCostSales + ((rv.ae.extraBy || {})[r.a.id] || (rv.ae.accts === 1 ? rv.ae.extra : [])).filter(e => (e.date || '').slice(0, 7) === r.m).reduce((x, e) => x + (e.amount || 0), 0); r.locked = !!K.locks[key];
     r.missing = []; if (A.kind === 'ebay') { if (!r.nOr) r.missing.push('Orders report'); if (!r.stm) r.missing.push('bank statement'); if ((r.noCost || []).length && !(activeParts('ae_orders') || []).length) r.missing.push('AliExpress export'); }
     T.profit += A.profit || 0; T.saleProfit += sv[key] != null ? sv[key] : (A.profit || 0); T.risk += r.risk; if (r.locked) T.locked++; else T.open++; T.bad += r.bad; T.warn += r.warn; T.missing += r.missing.length;
-    r.F.forEach(f => { if (f.s === 'bad' || f.s === 'warn') todo.push({ a: r.a, m: r.m, s: f.s, t: f.t, money: Math.abs(f.money || 0) }); });
+    r.F.forEach(f => { if (f.s === 'bad' || f.s === 'warn') todo.push({ a: r.a, m: r.m, s: f.s, t: f.t, money: Math.abs(f.money || 0), kind: f.kind || '' }); });
   });
   todo.sort((x, y) => (x.s === 'bad' ? 0 : 1) - (y.s === 'bad' ? 0 : 1) || y.money - x.money);
   return { accts, months, cell, T, todo, sv };
@@ -4903,7 +4910,7 @@ V.control = () => {
   ${C.accts.map(a => `<tr><th>${esc(a.name)}<br><small class="muted">${esc(a.platform || a.Platform || '')}</small></th>${C.months.map(m => { const r = C.cell[a.id + '|' + m], c = col(r); if (!r) return `<td><span class="cc none">No files</span></td>`; const sp = C.sv[a.id + '|' + m];
     return `<td><a class="cc ${c}" data-act="rvOpen" data-a="${esc(a.id)}" data-m="${esc(m)}"><b>${lab[c]}</b><br>Profit ${N(sp != null ? sp : r.A.profit || 0)}${r.risk ? `<br>Not proven ${N(r.risk)}` : ''}${r.bad || r.warn ? `<br>${r.bad ? r.bad + ' mistake' + (r.bad > 1 ? 's' : '') : ''}${r.bad && r.warn ? ' · ' : ''}${r.warn ? r.warn + ' to check' : ''}` : ''}${r.missing.length ? `<br>Missing: ${esc(r.missing.join(', '))}` : ''}</a></td>`; }).join('')}</tr>`).join('')}
   </tbody></table></div></div>
-  <div class="card"><h2>Do these first (${C.todo.length})</h2>${C.todo.length ? `<ol class="ctodo">${C.todo.slice(0, 40).map(x => `<li><span class="tag ${x.s}">${x.s === 'bad' ? 'Mistake' : 'Check'}</span><b>${esc(x.a.name)} · ${esc(MLL(x.m))}</b>${x.money ? ' · ' + N(x.money) : ''} – ${esc(x.t.replace(/<[^>]+>/g, ''))} <a href="#" data-act="rvOpen" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Open</a></li>`).join('')}</ol>${C.todo.length > 40 ? `<p class="muted">… and ${C.todo.length - 40} more in Data review.</p>` : ''}` : '<p>Nothing to do. Every month is clean.</p>'}</div>`;
+  <div class="card"><h2>Do these first (${C.todo.length})</h2>${C.todo.length ? `<ol class="ctodo">${C.todo.slice(0, 40).map(x => `<li><span class="tag ${x.s}">${x.s === 'bad' ? 'Mistake' : 'Check'}</span><b>${esc(x.a.name)} · ${esc(MLL(x.m))}</b>${x.money ? ' · ' + N(x.money) : ''} – ${esc(x.t.replace(/<[^>]+>/g, ''))} <a href="#" data-act="rvOpen" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Open</a>${x.kind === 'afterLock' && (K.prefs.viewAs || 'Owner') === 'Owner' ? ` · <a href="#" data-act="relock" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Accept new numbers and lock again</a>` : ''}${x.kind === 'ready' && (K.prefs.viewAs || 'Owner') === 'Owner' ? ` · <a href="#" data-act="relock" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Approve and lock</a>` : ''}</li>`).join('')}</ol>${C.todo.length > 40 ? `<p class="muted">… and ${C.todo.length - 40} more in Data review.</p>` : ''}` : '<p>Nothing to do. Every month is clean.</p>'}</div>`;
 };
 NAV.splice(1, 0, ['control', 'Control room', '◫']);
 GROUPS.find(g => g[0] === 'g_audit')[3].unshift(['control', 'Control room']); VIEW_NAME.control = 'Control room'; if (typeof GO_HELP !== 'undefined') GO_HELP.control = 'Control room: every account and month on one screen, with what to do first.';
@@ -5051,5 +5058,9 @@ function autoCard() {
   <p class="muted">Until these are connected, the AliExpress export, the bank statement and the eBay reports are read from the Drive folder by themselves.</p></div>`;
 }
 if (V.settings) { const _vset35 = V.settings; V.settings = function () { let c = ''; try { c = autoCard(); } catch (e) { } return c + _vset35.apply(this, arguments); }; }
+
+ACT.relock = async el => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return toast('Only the Owner can lock.'); const sa = S.acct, sm = S.month; S.acct = el.dataset.a; S.month = el.dataset.m; const old = K.locks[S.acct + '|' + S.month];
+  try { await doLock(old ? 'Locked again after a change (was ' + fmt(old.profit || 0) + ')' : 'Approved from the Control room'); changeLog('lock', S.acct + ' ' + S.month, old ? old.profit : null, (getAudit(S.acct, S.month) || {}).profit, old ? 'locked again' : 'approved'); toast('Locked.'); } catch (e) { logErr(e, 'relock'); toast('Could not lock: ' + e.message); }
+  S.acct = sa; S.month = sm; render(); };
 </script>
 </body></html>

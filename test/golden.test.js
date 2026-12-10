@@ -4,11 +4,11 @@
 // Needs Playwright. Every answer in expected.json is worked out outside the tool.
 const { chromium } = require('playwright'); const fs = require('fs'); const http = require('http'); const path = require('path');
 const root = path.join(__dirname, '..');
-const dir = process.argv[2] || path.join(__dirname, 'golden');
-const dataDir = fs.existsSync(path.join(dir, 'data')) ? path.join(dir, 'data') : dir;
-const EXP = JSON.parse(fs.readFileSync(path.join(dir, 'expected.json'), 'utf8'));
+//   node test/golden.test.js folderA:folderB          → all files together (several accounts at once); each account must still be right
+const DIRS = (process.argv[2] || path.join(__dirname, 'golden')).split(':').filter(Boolean);
+const EXPS = DIRS.map(dir => JSON.parse(fs.readFileSync(path.join(dir, 'expected.json'), 'utf8')));
 const mime = f => /\.csv$/i.test(f) ? 'text/csv' : /\.xlsx$/i.test(f) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : /\.(jpe?g)$/i.test(f) ? 'image/jpeg' : /\.png$/i.test(f) ? 'image/png' : /\.pdf$/i.test(f) ? 'application/pdf' : 'text/plain';
-const files = fs.readdirSync(dataDir).filter(f => !/^expected|\.json$|\.py$/i.test(f) && fs.statSync(path.join(dataDir, f)).isFile()).map((f, i) => ['G' + i, f.replace(/\.[^.]+$/, ''), mime(f), fs.readFileSync(path.join(dataDir, f)).toString('base64')]);
+const files = DIRS.flatMap((dir, k) => { const dataDir = fs.existsSync(path.join(dir, 'data')) ? path.join(dir, 'data') : dir; return fs.readdirSync(dataDir).filter(f => !/^expected|\.json$|\.py$/i.test(f) && fs.statSync(path.join(dataDir, f)).isFile()).map((f, i) => ['G' + k + '_' + i, f.replace(/\.[^.]+$/, ''), mime(f), fs.readFileSync(path.join(dataDir, f)).toString('base64'), 'SUBFOLDER' + k + 'xxxxxxxxxxxxxxxx']); });
 const mt = { '.js': 'text/javascript', '.html': 'text/html', '.json': 'application/json', '.wasm': 'application/wasm' };
 const port = 8790 + Math.floor(Math.random() * 9);
 const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('Content-Type', mt[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } }).listen(port);
@@ -21,7 +21,7 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
     const FOLDER = 'GOLDENfolderGOLDENfolder01';
     DRV.mcp = { callTool: async (_, tool, input) => {
       if (tool === 'get_file_metadata') return { structuredContent: { id: FOLDER, title: 'Golden', mimeType: 'application/vnd.google-apps.folder' } };
-      if (tool === 'search_files') return { structuredContent: { files: /parentId/.test(input.query) ? data.map(d => ({ id: d[0], title: d[1], mimeType: d[2], modifiedTime: '2026-11-14T13:42:00Z' })) : [] } };
+      if (tool === 'search_files') { const pid = (String(input.query).match(/'([^']+)'\s+in\s+parents|parentId\s*=\s*'([^']+)'/) || []).slice(1).find(Boolean); if (!/parentId|in parents/.test(input.query)) return { structuredContent: { files: [] } }; const subs = [...new Set(data.map(d => d[4]))]; if (pid === FOLDER) return { structuredContent: { files: subs.length > 1 ? subs.map((sid, i) => ({ id: sid, title: 'Account ' + (i + 1), mimeType: 'application/vnd.google-apps.folder', modifiedTime: '2026-11-14T13:42:00Z' })) : data.map(d => ({ id: d[0], title: d[1], mimeType: d[2], modifiedTime: '2026-11-14T13:42:00Z' })) } }; return { structuredContent: { files: data.filter(d => d[4] === pid).map(d => ({ id: d[0], title: d[1], mimeType: d[2], modifiedTime: '2026-11-14T13:42:00Z' })) } }; }
       if (tool === 'download_file_content') return { structuredContent: { content: data.find(d => d[0] === input.fileId)[3] } };
       return {};
     } };
@@ -31,18 +31,20 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
   await pg.evaluate(() => linkGo('https://drive.google.com/drive/folders/GOLDENfolderGOLDENfolder01', {}));
   // wait until every file is read (and pictures OCR-ed)
   const t0 = Date.now(); let n = 0;
-  while (Date.now() - t0 < 240000) { await pg.waitForTimeout(2000); n = await pg.evaluate(() => { const a = allAudits().filter(x => x.A && x.A.sums); const busy = FILES.some(f => (f.type === 'image') && !f.ocr); return busy ? -1 : a.length; }); if (n >= Object.keys(EXP.months).length) { await pg.waitForTimeout(3000); break; } }
+  while (Date.now() - t0 < 240000) { await pg.waitForTimeout(2000); n = await pg.evaluate(() => { const a = allAudits().filter(x => x.A && x.A.sums); const busy = FILES.some(f => (f.type === 'image') && !f.ocr); return busy ? -1 : a.length; }); if (n >= EXPS.reduce((x, e) => x + Object.keys(e.months).length, 0)) { await pg.waitForTimeout(3000); break; } }
+  for (const EXP of EXPS) {
   const got = await pg.evaluate((seller) => {
-    const L = allAudits().filter(x => x.A && x.A.kind === 'ebay'); if (!L.length) return null; const a = L[0].a;
+    const L0 = allAudits().filter(x => x.A && x.A.kind === 'ebay'); const L = L0.filter(x => x.a.seller === seller || x.a.name === seller || (x.a.ids || []).includes(seller)); if (!L.length) return null; const a = L[0].a;
     const F = acctFigures(a); const rv = reviewModel(); const rows = rv.rows.filter(r => r.a.id === a.id);
     const noCost = []; rows.forEach(r => r.noCost.forEach(o => noCost.push(o.order)));
     const held = {}; L.forEach(x => Object.entries(x.A.holdAmt || {}).forEach(([o, v]) => { held[o] = (held[o] || 0) + v; })); Object.keys(held).forEach(o => { if (held[o] >= 0) delete held[o]; });
     let txt = ''; try { const d = document.createElement('div'); d.innerHTML = reportAcct(a); txt = d.innerText; } catch (e) { txt = 'ERR ' + e.message; }
-    return { F, noCost: noCost.sort(), held, extra: (rv.ae.extra || []).map(r => r.ae), txt, accts: [...new Set(L.map(x => x.a.id))].length, errors: K.errors.filter(e => !/daily backup|Failed to fetch/.test(e.m)).map(e => e.where + ': ' + e.m.slice(0, 200)) };
+    return { F, noCost: noCost.sort(), held, extra: ((rv.ae.extraBy || {})[a.id] || (rv.ae.accts === 1 ? rv.ae.extra : [])).map(r => r.ae), txt, accts: [...new Set(L0.map(x => x.a.id))].length, errors: K.errors.filter(e => !/daily backup|Failed to fetch/.test(e.m)).map(e => e.where + ': ' + e.m.slice(0, 200)) };
   }, EXP.seller);
-  ok(got && got.F, 'the files were read and audited');
+  const P = s => s;
+  ok(got && got.F, `${EXP.seller}: the files were read and audited`);
   if (got && got.F) {
-    ok(got.accts === 1, 'all files land in one account');
+    ok(got.accts === EXPS.length, `files land in ${EXPS.length} account${EXPS.length > 1 ? 's' : ''}`);
     const keys = ['orders', 'units', 'gross', 'refunds', 'claims', 'fo', 'cr', 'ads', 'ins', 'sub', 'po', 'net', 'cogs', 'aeRef', 'profit', 'saleProfit'];
     for (const [m, e] of Object.entries(EXP.months)) {
       const c = got.F.months.find(x => x.m === m); ok(!!c, `${m}: month found`); if (!c) continue;
@@ -59,6 +61,7 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
     if (EXP.reportHas) EXP.reportHas.forEach(t => ok(got.txt.includes(t), 'report says: ' + t));
     ok(!got.errors.length, 'no errors inside the tool ' + got.errors.join(' | '));
   }
+  }
   // new screens work on the same data, and checking the folder again never counts anything twice
   const more = await pg.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const a = allAudits()[0].a; const p0 = acctFigures(a).total.profit, f0 = FILES.length;
     const out = {}; for (const v of ['control', 'home', 'review', 'settings']) { go(v); await w(300); out[v] = document.querySelector('#view').innerText.length; }
@@ -71,7 +74,7 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
   await pg.evaluate(() => { const a = allAudits()[0].a; S.acct = a.id; S.month = allAudits()[0].m; S.view = 'audit'; rptOn(); });
   await pg.emulateMedia({ media: 'print' }); const pdf = await pg.pdf({ format: 'A4', printBackground: true }); await pg.emulateMedia({ media: 'screen' });
   const pages = (pdf.toString('latin1').match(/\/Type\s*\/Page[^s]/g) || []).length;
-  ok(pages >= 1 && pages <= (EXP.maxPages || 3), `PDF is the report only (${pages} pages)`);
+  ok(pages >= 1 && pages <= Math.max(...EXPS.map(e => e.maxPages || 3)), `PDF is the report only (${pages} pages)`);
   ok(!errs.length, 'no page errors ' + errs.join('; '));
   await b.close(); srv.close(); console.log(fails ? `\n${fails} FAILED` : '\nALL GOLDEN TESTS PASS'); process.exitCode = fails ? 1 : 0;
 })();

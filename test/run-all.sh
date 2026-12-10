@@ -8,4 +8,5 @@ step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && 
 step "screens and readers" node test/review.test.js
 step "golden test (fake data)" node test/golden.test.js
 for d in $(echo "${AD_PRIVATE:-}" | tr ':' ' '); do step "golden test ($d)" node test/golden.test.js "$d"; done
+[ -n "${AD_PRIVATE:-}" ] && step "golden test, all accounts together" node test/golden.test.js "test/golden:${AD_PRIVATE}"
 [ $F = 0 ] && echo "RELEASE GATE: ALL PASS" || { echo "RELEASE GATE: FAILED – do not release"; exit 1; }
