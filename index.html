@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.6.2';
+const APPV = '3.6.3';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -5024,16 +5024,19 @@ ACT.watchNow = async () => { toast('Checking your Drive folders…'); const n = 
 ACT.watchOff = el => { const w = (K.prefs.watch || []).find(x => x.l === el.dataset.l); if (w) { w.off = !w.off; save('prefs'); render(); } };
 // files that should be there but are not (the month just closed)
 function missingFiles() {
-  const now = new Date(), prev = new Date(now.getFullYear(), now.getMonth() - 1, 15).toISOString().slice(0, 7), prev2 = new Date(now.getFullYear(), now.getMonth() - 2, 15).toISOString().slice(0, 7);
+  // every account with files in the last 4 months must have the reports of each month up to the one just closed
+  const now = new Date(), mk = k => new Date(now.getFullYear(), now.getMonth() - k, 15).toISOString().slice(0, 7), prev = mk(1), oldest = mk(4);
   const L = allAudits().filter(x => x.A && x.A.sums); const out = []; const RV = reviewModel();
-  const accts = [...new Set(L.filter(x => x.m === prev2 || x.m === prev).map(x => x.a.id))].map(acctById).filter(Boolean);
-  accts.forEach(a => { const cur = L.find(x => x.a.id === a.id && x.m === prev); const need = [];
-    if (!cur) need.push('eBay Transaction report', 'eBay Orders report'); else { const A = cur.A; if (A.kind === 'ebay' && !A.orMatch) need.push('eBay Orders report'); if (A.kind === 'ebay' && (A.orders || []).some(o => o.qty > 0 && o.cost == null && !(o.rpct >= 99))) need.push('AliExpress export (orders without cost)'); }
-    const stm = RV.rows.some(r => r.a.id === a.id && r.m === prev && r.stm); if (!stm) need.push('bank / Wise statement');
-    if (need.length) out.push({ a, m: prev, need }); });
-  return out;
+  const accts = [...new Set(L.filter(x => x.m >= oldest).map(x => x.a.id))].map(acctById).filter(Boolean);
+  accts.forEach(a => { const last = L.filter(x => x.a.id === a.id).map(x => x.m).sort().pop();
+    for (let k = 3; k >= 1; k--) { const m = mk(k); const cur = L.find(x => x.a.id === a.id && x.m === m); const need = [];
+      if (!cur) { if (m > last) need.push('eBay Transaction report', 'eBay Orders report'); else continue; }
+      else { const A = cur.A; if (A.kind === 'ebay' && !A.orMatch) need.push('eBay Orders report'); if (A.kind === 'ebay' && (A.orders || []).some(o => o.qty > 0 && o.cost == null && !(o.rpct >= 99))) need.push('AliExpress export (orders without cost)'); }
+      if (!RV.rows.some(r => r.a.id === a.id && r.m === m && r.stm)) need.push('bank / Wise statement');
+      if (need.length) out.push({ a, m, need }); } });
+  return out.sort((x, y) => x.m < y.m ? 1 : -1);
 }
-function missingText(M) { return M.length ? `Files needed for ${MLL(M[0].m)}:\n` + M.map(x => `• ${x.a.name}${x.a.va ? ' (' + x.a.va + ')' : ''}: ${x.need.join(', ')}`).join('\n') + `\nPlease put them in the Drive folder. Thank you.` : ''; }
+function missingText(M) { return M.length ? `Files needed:\n` + M.map(x => `• ${x.a.name}${x.a.va ? ' (' + x.a.va + ')' : ''} – ${MLL(x.m)}: ${x.need.join(', ')}`).join('\n') + `\nPlease put them in the Drive folder. Thank you.` : ''; }
 ACT.missingCopy = async () => { const t = missingText(missingFiles()); try { await navigator.clipboard.writeText(t); toast('Copied. Paste it in WhatsApp for the team.'); } catch (e) { layer(`<div class="card"><h2>Copy this</h2><textarea style="width:100%;height:240px">${esc(t)}</textarea></div>`); } };
 function homeControlCard() {
   let C; try { C = controlModel(); } catch (e) { return ''; } if (!C.accts.length) return '';
@@ -5042,7 +5045,7 @@ function homeControlCard() {
   return `<div class="card"><div class="row between"><h2>Control room</h2><button class="btn sm pri" data-go="control">Open</button></div>
   <p>${T.cells} month${T.cells === 1 ? '' : 's'} · <b>${T.bad}</b> mistake${T.bad === 1 ? '' : 's'} · <b>${T.warn}</b> to check · money not proven yet <b>${N(T.risk)}</b> · profit ${N(T.saleProfit)}</p>
   ${C.todo[0] ? `<p class="muted">First: ${esc(C.todo[0].a.name)} · ${esc(MLL(C.todo[0].m))} – ${esc(C.todo[0].t.replace(/<[^>]+>/g, '').slice(0, 160))}</p>` : ''}
-  ${M.length ? `<p><b>Files still missing for ${esc(MLL(M[0].m))}:</b> ${M.map(x => `${esc(x.a.name)} (${esc(x.need.join(', '))})`).join('; ')} <button class="btn sm" data-act="missingCopy">Copy message for the team</button></p>` : ''}
+  ${M.length ? `<p><b>Files still missing:</b> ${M.map(x => `${esc(x.a.name)} ${esc(MLL(x.m).split(' ')[0])} (${esc(x.need.join(', '))})`).join('; ')} <button class="btn sm" data-act="missingCopy">Copy message for the team</button></p>` : ''}
   ${(K.prefs.watch || []).length ? `<p class="muted">${(K.prefs.watch || []).filter(w => !w.off).length} Drive folder${(K.prefs.watch || []).length > 1 ? 's are' : ' is'} checked for new files every 30 minutes while the tool is open. <a href="#" data-act="watchNow">Check now</a></p>` : ''}</div>`;
 }
 const _vhome35 = V.home; V.home = function () { let c = ''; try { c = homeControlCard(); } catch (e) { logErr(e, 'homeControl'); } return c + _vhome35.apply(this, arguments); };
