@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.6.0';
+const APPV = '3.6.1';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -4070,7 +4070,7 @@ Object.assign(ACT, {
 function rulesCard() {
   const d = AD.rulesData();
   return `<div class="card"><div class="row between"><h2>Rules and file readers ${help('Every audit rule and every file reader the tool uses, as a list you can read or save. The numbers show which version made your locked months.')}</h2><button class="btn" data-act="rulesDl">Download rules (JSON)</button></div>
-  <p class="note">Rules ${esc(d.rules)} · matching ${esc(d.reconcile)} · readers ${esc(d.readers)} · ${d.readers.length ? '' : ''}${d.issues.length} issue types</p>
+  <p class="note">Rules ${esc(d.rules)} · matching ${esc(d.reconcile)} · readers ${esc(AD.READER_VERSION)} (${d.readers.length}) · ${d.issues.length} issue types</p>
   <p class="note">File readers: ${esc(AD.rulesData().readers.map(r => r.label).join(' · '))}</p></div>`;
 }
 const _vset8r = V.settings; V.settings = () => _vset8r() + rulesCard();
