@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.6.1';
+const APPV = '3.6.2';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -5070,7 +5070,8 @@ async function helperCall(path, body) { if (!WK.url || !HK()) return null; try {
 const HELPER = { state: null };
 async function helperSync(force) {
   if (!WK.url || !HK()) return;
-  const folders = (K.prefs.watch || []).filter(w => !w.off).map(w => ({ id: driveId(w.l), name: w.name || '' })).filter(x => x.id);
+  const fromLinks = (K.prefs.watch || []).filter(w => !w.off).map(w => ({ id: driveId(w.l), name: w.name || '' })), fromRoots = (typeof roots === 'function' ? roots() : []).map(r => ({ id: r.id, name: r.name || '' }));
+  const folders = [...fromRoots, ...fromLinks].filter((x, i, A) => x.id && A.findIndex(y => y.id === x.id) === i);
   const sig = JSON.stringify(folders);
   if (force || sig !== (K.prefs.helperSig || '')) { const r = await helperCall('/watch', { folders }); if (r && r.ok) { K.prefs.helperSig = sig; save('prefs'); } }
   try { const M = missingFiles(); const C = controlModel(); await helperCall('/status', { month: M[0] ? MLL(M[0].m) : '', missing: M.map(x => ({ acct: x.a.name, need: x.need })), text: missingText(M), summary: `${C.T.bad} mistakes, ${C.T.warn} to check, ${fmt(C.T.risk)} not proven yet` }); } catch (e) { }
