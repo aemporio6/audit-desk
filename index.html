@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.5.1';
+const APPV = '3.6.0';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -4246,13 +4246,14 @@ async function stayOn() {
   try { localStorage.setItem('ad-worker', u); } catch (e) { }
   if (!(await gwLoadLib()) || !google.accounts.oauth2.initCodeClient) { toast('Google sign-in could not load. Check the internet connection.'); return; }
   const c = google.accounts.oauth2.initCodeClient({
-    client_id: GCLIENT, scope: 'https://www.googleapis.com/auth/drive openid email', ux_mode: 'popup', login_hint: GW.email || undefined,
+    client_id: GCLIENT, scope: 'https://www.googleapis.com/auth/drive openid email' + ((K.prefs.viewAs || 'Owner') === 'Owner' ? ' https://www.googleapis.com/auth/gmail.send' : ''), ux_mode: 'popup', login_hint: GW.email || undefined,
     callback: async r => {
       if (!r || !r.code) { toast('Google did not give permission. Try again.'); return; }
       const x = await wkPost('/exchange', { code: r.code }).catch(() => null);
       if (!x || !x.ok) { toast('The helper said no (' + ((x && x.j && x.j.error) || 'not reachable') + '). Check its address and settings.'); return; }
       if (!x.j.refresh_token) { toast('Google did not give a long-lasting key this time. Open myaccount.google.com/permissions, remove Audit Desk, then press this button again.'); return; }
-      try { localStorage.setItem('ad-rt', x.j.refresh_token); } catch (e) { }
+      try { localStorage.setItem('ad-rt', x.j.refresh_token); if (x.j.helper_key) localStorage.setItem('ad-wkkey', x.j.helper_key); } catch (e) { }
+      setTimeout(() => { try { helperSync(true); } catch (e) { } }, 1500);
       GW.token = x.j.access_token; GW.exp = Date.now() + ((+x.j.expires_in || 3600) - 120) * 1000; try { localStorage.setItem('ad-gtok', JSON.stringify({ t: GW.token, exp: GW.exp })); } catch (e) { } GW.need = false;
       toast('Done. Google Drive now stays connected on this device.'); await gwAfterLogin(); render();
     },
@@ -5062,5 +5063,29 @@ if (V.settings) { const _vset35 = V.settings; V.settings = function () { let c =
 ACT.relock = async el => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return toast('Only the Owner can lock.'); const sa = S.acct, sm = S.month; S.acct = el.dataset.a; S.month = el.dataset.m; const old = K.locks[S.acct + '|' + S.month];
   try { await doLock(old ? 'Locked again after a change (was ' + fmt(old.profit || 0) + ')' : 'Approved from the Control room'); changeLog('lock', S.acct + ' ' + S.month, old ? old.profit : null, (getAudit(S.acct, S.month) || {}).profit, old ? 'locked again' : 'approved'); toast('Locked.'); } catch (e) { logErr(e, 'relock'); toast('Could not lock: ' + e.message); }
   S.acct = sa; S.month = sm; render(); };
+
+/* v3.6 — the Cloudflare helper works while the tool is closed: watches the Drive folders every hour and emails the owner */
+const HK = () => { try { return localStorage.getItem('ad-wkkey') || ''; } catch (e) { return ''; } };
+async function helperCall(path, body) { if (!WK.url || !HK()) return null; try { const x = await wkPost(path, Object.assign({ key: HK() }, body || {})); return x.ok ? x.j : null; } catch (e) { return null; } }
+const HELPER = { state: null };
+async function helperSync(force) {
+  if (!WK.url || !HK()) return;
+  const folders = (K.prefs.watch || []).filter(w => !w.off).map(w => ({ id: driveId(w.l), name: w.name || '' })).filter(x => x.id);
+  const sig = JSON.stringify(folders);
+  if (force || sig !== (K.prefs.helperSig || '')) { const r = await helperCall('/watch', { folders }); if (r && r.ok) { K.prefs.helperSig = sig; save('prefs'); } }
+  try { const M = missingFiles(); const C = controlModel(); await helperCall('/status', { month: M[0] ? MLL(M[0].m) : '', missing: M.map(x => ({ acct: x.a.name, need: x.need })), text: missingText(M), summary: `${C.T.bad} mistakes, ${C.T.warn} to check, ${fmt(C.T.risk)} not proven yet` }); } catch (e) { }
+  const n = await helperCall('/news', {}); HELPER.state = n;
+  if (n && n.news && n.news.length) { const got = await watchRun(true); await helperCall('/news', { clear: true }); if (!got) toast(`The helper saw ${n.news.length} changed file${n.news.length > 1 ? 's' : ''} in Drive; nothing new to audit.`); }
+}
+setTimeout(() => { if (typeof gwOk === 'function' && gwOk()) helperSync(false); }, 20000);
+setInterval(() => { if (typeof gwOk === 'function' && gwOk()) helperSync(false); }, 60 * 60000);
+ACT.helperRun = async () => { toast('Asking the helper to check Drive now…'); const r = await helperCall('/run', {}); await helperSync(true); toast(r && r.ok ? `Helper checked Drive: ${r.fresh} new file${r.fresh === 1 ? '' : 's'}.` : 'The helper could not check Drive. Press “Connect for good” again.'); render(); };
+const _autoCard36 = autoCard;
+autoCard = function () {
+  const h = _autoCard36.apply(this, arguments), st = HELPER.state, on = !!(WK.url && HK());
+  const line = on ? `<li><span class="pill p-${st && st.connected ? 'ok' : 'warn'}">${st && st.connected ? 'On' : 'Needs you'}</span> <b>While the tool is closed:</b> the Cloudflare helper checks your Drive folders every hour and emails ${esc((st && st.owner) || 'the owner')} when new files arrive, and on the 5th and 10th if files are still missing.${st && st.lastRun ? ` Last check ${esc(String(st.lastRun.at).slice(0, 16).replace('T', ' '))}${st.lastRun.ok ? '' : ' (failed: ' + esc(st.lastRun.why || '') + ')'}.` : ''}${st && st.lastMail ? ` Last email ${esc(String(st.lastMail.at).slice(0, 10))}${st.lastMail.ok ? '' : ' (not sent – press Connect for good again to allow email)'}.` : ''} <a href="#" data-act="helperRun">Check now</a></li>`
+    : `<li><span class="pill p-warn">Needs you</span> <b>While the tool is closed:</b> press “Connect for good” under Stay connected (once, on the Owner's device) and the helper watches your Drive folders every hour and emails you.</li>`;
+  return h.replace('<li><span class="pill p-ok">On</span> Missing files', line + '<li><span class="pill p-ok">On</span> Missing files');
+};
 </script>
 </body></html>
