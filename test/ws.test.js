@@ -65,6 +65,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
       WS.open[ob.id] = "2026-03"; render(); await w(150); out.obCard = !!qa('.wsacard').find(c => /OnBuy Test/.test(c.innerText)); out.obTiles = qa('.wst.click[data-k^="' + ob.id + '|"]').length;
       out.obOpen = []; for (const t of qa('.wst.click[data-k^="' + ob.id + '|"]')) { ACT.wsTile(t); await w(100); out.obOpen.push(t.dataset.t + ':' + (q('#layer') ? q('#layer').innerText.length : 0)); closeLayer(); }
       out.obReport = wsSheetReport(ob, ['2026-03']).length; await ACT.relock({ dataset: { a: ob.id, m: '2026-03' } }); await w(200); out.obLock = !!K.locks[ob.id + '|2026-03'] && K.locks[ob.id + '|2026-03'].profit === 400; }
+    { const f = FILES.find(x => x.name === 'OnBuy Test Order Sheet copy.csv'); const ob2 = K.acc.find(x => /onbuy test/i.test(x.name)); const to = K.acc.find(x => x.id !== ob2.id).id; await ACT.wsMoveFile({ dataset: { f: f.id, a: ob2.id }, value: to }); out.moved = f.parts.every(p => p.acct === to) && getAudit(ob2.id, '2026-03').profit === 400; }
     out.afterReload = JSON.parse(localStorage.getItem('ad-ws') || '{}').ids.length;
     ACT.wsNew(); await w(200); out.afterNew = qa('.wsacard').length; out.logAfterNew = WS.log.length;
     go('dash'); await w(200); out.dash = S.view === 'dash' && !document.body.classList.contains('wsfocus');
@@ -83,7 +84,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(o.sheet === 500 && o.dup === 1 && o.maths === 1 && o.loss === 1 && o.noSrc === 1 && o.refunded === 1, 'OnBuy checks: twice-written order, wrong profit sum, loss, no supplier order, refund');
   ok((o.checks || []).some(c => /Net Profit total at the top/.test(c)), 'sheet total at the top compared with the rows');
   ok(r.obCard && r.obTiles >= 5 && r.obOpen.every(x => +x.split(':')[1] > 40), 'OnBuy tiles shown and open ' + (r.obOpen || []).join(' ')); ok(r.obReport > 500, 'OnBuy report builds'); ok(r.obLock, 'an OnBuy month can be approved and locked');
-  ok(r.afterReload >= 3, 'the audit is kept if the page is opened again'); ok(r.afterNew === 0 && r.logAfterNew === 0, 'Start a new audit clears the page'); ok(r.dash, 'Dashboard still opens');
+  ok(r.afterReload >= 3, 'the audit is kept if the page is opened again'); ok(r.afterNew === 0 && r.logAfterNew === 0, 'Start a new audit clears the page'); ok(r.dash, 'Dashboard still opens'); ok(r.moved, 'a file can be moved to another account');
   ok(!r.errors.length && !errs.length, 'no errors ' + r.errors.concat(errs).join(' | '));
   await b.close(); srv.close(); console.log(fails ? `\n${fails} FAILED` : '\nALL AUDIT-PAGE TESTS PASS'); process.exitCode = fails ? 1 : 0;
 })();
