@@ -1038,7 +1038,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.7.0';
+const APPV = '3.7.1';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -5164,7 +5164,7 @@ function notAudited() {
 }
 function notAuditedCard() {
   const L = notAudited().filter(x => S.showOld || x.m >= winStart());
-  const wait = FILES.filter(f => !f._hist && f.parts.some(p => (!p.acct || p.acct === '*' || p.waiting) && ['va_sheet', 'screenshot', 'ae_orders', 'statement', 'stmt_image', 'pdf'].includes(p.kind)));
+  const WK37 = ['va_sheet', 'screenshot', 'stmt_image']; const wait = FILES.filter(f => !f._hist && f.parts.length && f.parts.every(p => WK37.includes(p.kind) && !p.ignored) && f.parts.some(p => !p.acct || p.acct === '*' || p.waiting) && f.parts.every(p => !p.month || S.showOld || p.month >= winStart()));
   const W = wait.length ? `<div class="card" style="border-color:#f0cf7a"><h2>Waiting for their eBay report (${wait.length})</h2><p class="muted">These files have no seller ID inside, so the tool places them with the account whose eBay Transaction report is in the same folder or has the same orders. Add that report (or pick the account on Home › Check them).</p><ul>${wait.slice(0, 12).map(f => `<li>${esc(f.name)} – ${esc(f.parts.map(p => p.kind.replace('_', ' ')).join(', '))}</li>`).join('')}</ul></div>` : '';
   if (!L.length) return W;
   return W + `<div class="card" style="border-color:#f2a3a3"><h2>Cannot audit yet (${L.length})</h2><p class="muted">These accounts have files for the month, but the file the audit is built on is missing. Put it in the same Drive folder; the audit starts by itself.</p><ul>${L.map(x => `<li><b>${esc(x.a.name)} · ${esc(MLL(x.m))}</b> – has ${esc(x.have.join(', '))}. ${x.need.length ? `<b>Missing: ${esc(x.need.join(', '))}</b>` : esc(x.err || 'The file could not be read.')}</li>`).join('')}</ul></div>`;
@@ -5215,5 +5215,18 @@ Object.assign(ACT, {
   startFiles: () => go('add')
 });
 const _vhome37 = V.home; V.home = function () { return startCard() + _vhome37.apply(this, arguments); };
+
+/* v3.7.1 — a VA sheet that an older version read as a "marketplace sales file" on an eBay account is read again with the new reader (once) */
+async function rereadMisread() {
+  if (typeof gwOk === 'function' && typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) return 0;
+  const done = K.prefs.reread37 = K.prefs.reread37 || {}; let n = 0;
+  const bad = FILES.filter(f => !f._hist && f.driveId && !done[f.id] && f.parts.length && f.parts.every(p => p.kind === 'market_sales') && f.parts.some(p => { const a = acctById(p.acct); return a && /ebay/i.test(a.Platform || 'eBay'); }));
+  for (const f of bad) { done[f.id] = new Date().toISOString(); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id);
+    try { await linkGo('https://drive.google.com/file/d/' + f.driveId + '/view', { quiet: true, acct: f.parts[0].acct, month: f.parts[0].month }); n++; log(`Read again with the new reader: ${f.name}`); }
+    catch (e) { FILES.push(f); await DB.put('files', f.id, f); logErr(e, 'reread'); } }
+  if (bad.length) { save('prefs'); invalidate(); if (n) { toast(`${n} file${n > 1 ? 's were' : ' was'} read again (VA sheet, not a marketplace file).`); render(); } }
+  return n;
+}
+setTimeout(() => { rereadMisread().catch(e => logErr(e, 'reread')); }, 25000);
 </script>
 </body></html>
