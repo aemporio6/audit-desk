@@ -1038,7 +1038,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.7.1';
+const APPV = '3.8.0';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -5206,7 +5206,7 @@ if (!GROUPS.find(g => g[0] === 'g_audit')[3].some(x => x[0] === 'history')) GROU
 // 6) Home starts with one simple box: paste the link, press Audit
 function startCard() {
   const C = (() => { try { return controlModel(); } catch (e) { return null; } })();
-  return `<div class="card" style="border:2px solid var(--accent,#2f6fdb)"><h2 style="margin-top:0">Audit</h2><p class="muted" style="margin:4px 0 8px">Paste the Google Drive link of the folder (or file) with the month's reports and press <b>Audit now</b>. The tool reads everything, splits it by account and month, and shows the result.</p>
+  return `<div class="card" style="border:2px solid var(--accent,#2f6fdb)"><h2 style="margin-top:0">Audit</h2><p class="muted" style="margin:4px 0 8px">Paste a Google Drive link (file, folder or whole Drive) and press <b>Audit now</b>, or press it empty to browse your Drive. Only that audit is shown, in big tiles.</p>
   <div class="row" style="gap:6px;flex-wrap:wrap"><input class="in grow" id="startLink" style="min-width:220px" placeholder="Google Drive link (folder or file)" autocomplete="off"><button class="btn pri" data-act="startAudit">Audit now</button><button class="btn" data-act="startFiles">Add files from this device</button></div>
   ${C && C.accts && C.accts.length ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" data-go="control">Control room – ${C.T.bad} mistake${C.T.bad === 1 ? '' : 's'}, ${C.T.warn} to check</button><button class="btn sm" data-go="review">Data review</button><button class="btn sm" data-go="history">History</button></div>` : ''}</div>`;
 }
@@ -5228,5 +5228,130 @@ async function rereadMisread() {
   return n;
 }
 setTimeout(() => { rereadMisread().catch(e => logErr(e, 'reread')); }, 25000);
+
+/* v3.8 — Audit workspace: a clean page for one import. Bring files (link, Drive browser, device) → only those are shown → big tiles per account-month */
+const WS = { on: false, ids: new Set(), started: null, busy: false, br: { tab: 'mine', stack: [], items: null, sel: {}, err: '' } };
+function wsReset(keepBrowser) { WS.on = true; WS.ids = new Set(); WS.started = new Date().toISOString(); if (!keepBrowser) WS.br = { tab: 'mine', stack: [], items: null, sel: {}, err: '' }; }
+const _intake38 = intake;
+intake = async function () { const r = await _intake38.apply(this, arguments); try { if (WS.on && r && r.rec && r.rec.id) WS.ids.add(r.rec.id); } catch (e) { } return r; };
+function wsFiles() { return FILES.filter(f => WS.ids.has(f.id)); }
+function wsKeys() { const k = new Set(); wsFiles().forEach(f => f.parts.forEach(p => { if (p.acct && p.acct !== '*' && p.month && !p.ignored) k.add(p.acct + '|' + p.month); })); return [...k].sort((x, y) => x.split('|')[1] < y.split('|')[1] ? 1 : -1); }
+// ---- Google Drive browser (My Drive, Shared with me, Shared drives, any folder link) ----
+async function wsList(where) {
+  const pay = r => r && (r.payload || r.structuredContent || r);
+  const q = where.kind === 'shared' ? 'sharedWithMe = true' : where.kind === 'drives' ? null : `parentId = '${where.id || 'root'}'`;
+  if (where.kind === 'drives') { const j = await (await gwFetch('https://www.googleapis.com/drive/v3/drives?pageSize=100')).json(); return (j.drives || []).map(d => ({ id: d.id, title: d.name, mimeType: 'application/vnd.google-apps.folder', drive: true })); }
+  const out = []; let tok = null, g = 0;
+  do { const r = pay(await DRV.mcp.callTool('google_drive', 'search_files', Object.assign({ query: q, pageSize: 200, excludeContentSnippets: true }, tok ? { pageToken: tok } : {}))); (r.files || []).forEach(f => out.push(f)); tok = r.nextPageToken; } while (tok && ++g < 10);
+  return out.sort((a, b) => ((b.mimeType || '').includes('folder') - (a.mimeType || '').includes('folder')) || String(a.title).localeCompare(String(b.title)));
+}
+async function wsOpen(where) {
+  WS.br.err = ''; WS.br.items = null; render();
+  try { if (typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) throw new Error('Connect Google first (button at the top).'); WS.br.items = await wsList(where); }
+  catch (e) { WS.br.err = e.message || String(e); WS.br.items = []; }
+  render();
+}
+const isFolder = f => /folder/.test(f.mimeType || '');
+function wsBrowser() {
+  const B = WS.br, cur = B.stack[B.stack.length - 1];
+  const tabs = [['mine', 'My Drive'], ['shared', 'Shared with me'], ['drives', 'Shared drives']];
+  const crumbs = B.stack.map((x, i) => `<a href="#" data-act="wsCrumb" data-i="${i}">${esc(x.title)}</a>`).join(' › ');
+  const nSel = Object.keys(B.sel).length;
+  const list = B.items == null ? `<p class="muted">${cur ? 'Reading the folder…' : 'Choose where to look.'}</p>` : !B.items.length ? `<p class="muted">${B.err ? esc(B.err) : 'Nothing here.'}</p>` :
+    `<div class="wslist">${B.items.map(f => `<div class="wsrow"><input type="checkbox" data-act="wsSel" data-id="${esc(f.id)}" data-t="${esc(f.title)}" data-f="${isFolder(f) ? 1 : 0}" ${B.sel[f.id] ? 'checked' : ''} aria-label="Select"><span class="wsico">${isFolder(f) ? '📁' : /image/.test(f.mimeType) ? '🖼' : /pdf/.test(f.mimeType) ? '📄' : /sheet|excel|csv/.test(f.mimeType) ? '📊' : '📄'}</span>${isFolder(f) ? `<a href="#" data-act="wsIn" data-id="${esc(f.id)}" data-t="${esc(f.title)}">${esc(f.title)}</a>` : `<span>${esc(f.title)}</span>`}<small class="muted" style="margin-left:auto">${esc(String(f.modifiedTime || '').slice(0, 10))}</small></div>`).join('')}</div>`;
+  return `<div class="card"><h2>Google Drive</h2><div class="row" style="gap:6px;flex-wrap:wrap">${tabs.map(t => `<button class="btn sm ${B.tab === t[0] && !B.stack.length ? 'pri' : ''}" data-act="wsTab" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+  ${crumbs ? `<div class="note" style="margin:8px 0">${crumbs}</div>` : ''}${list}
+  <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${cur ? `<button class="btn" data-act="wsReadHere">Read everything in “${esc(cur.title)}”</button>` : ''}<button class="btn pri" data-act="wsReadSel" ${nSel ? '' : 'disabled'}>Read selected (${nSel})</button></div></div>`;
+}
+// ---- result tiles ----
+function wsTiles(key) {
+  const [id, m] = key.split('|'), a = acctById(id); if (!a) return '';
+  let A = null; try { A = getAudit(id, m); } catch (e) { }
+  const files = wsFiles().filter(f => f.parts.some(p => p.acct === id && p.month === m));
+  const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fileTile = `<div class="wst"><h3>Files read</h3><ul>${files.map(f => `<li>${esc(f.name)} <small class="muted">– ${esc([...new Set(f.parts.filter(p => p.acct === id).map(p => p.kind.replace(/_/g, ' ')))].join(', '))}</small></li>`).join('')}</ul></div>`;
+  if (!A || A.error || !A.sums) { const na = notAudited().find(x => x.a.id === id && x.m === m);
+    return `<section class="wsacct"><div class="row between"><h2>${esc(a.name)} · ${esc(MLL(m))}</h2></div><div class="wstiles"><div class="wst bad"><h3>Cannot audit yet</h3><p>${na && na.need.length ? `Missing: <b>${esc(na.need.join(', '))}</b>. Put it in the same Drive folder or add it here, and the audit is built at once.` : esc((A && A.error) || 'The file could not be read.')}</p></div>${fileTile}</div></section>`; }
+  const c = monthCols(A); let sale = null; try { const F = acctFigures(a); const x = F && F.months.find(z => z.m === m); sale = x ? x.saleProfit : null; } catch (e) { }
+  const lk = K.locks[key], sp = splitCalc(a, sale != null ? sale : A.profit, lk || null, m);
+  const an = (() => { try { return (anomalies(a)[m] || []); } catch (e) { return []; } })(); reviewModel._all = true; let row = null; try { row = reviewModel().rows.find(r => r.a.id === id && r.m === m); } finally { reviewModel._all = false; }
+  const issues = (row ? row.F : an).filter(f => f.s === 'bad' || f.s === 'warn');
+  const sold = (A.orders || []).filter(o => o.qty > 0 && o.date), noCost = sold.filter(o => o.cost == null && !(o.rpct >= 99));
+  const people = [...new Set([K.prefs.owner || 'Owner'].concat(...(a.split || []).map(r => r.who || []), (K.reg.People || K.reg.Person || K.reg.Team || [])))].filter(Boolean);
+  const splitRowsHtml = (a.split || []).map((r, i) => `<tr><td><input class="in" style="width:7em" value="${esc(r.role || '')}" data-act="wsSplit" data-a="${esc(id)}" data-i="${i}" data-k="role" aria-label="Role"></td><td><select class="in" data-act="wsSplit" data-a="${esc(id)}" data-i="${i}" data-k="who" aria-label="Who"><option value="">—</option>${people.map(pn => `<option ${((r.who || [])[0] === pn) ? 'selected' : ''}>${esc(pn)}</option>`).join('')}</select></td><td><select class="in" data-act="wsSplit" data-a="${esc(id)}" data-i="${i}" data-k="how" aria-label="How"><option value="pct" ${r.how === 'pct' ? 'selected' : ''}>% of profit</option><option value="left" ${r.how === 'left' ? 'selected' : ''}>% of what is left</option><option value="fixed" ${r.how === 'fixed' ? 'selected' : ''}>fixed £</option></select></td><td><input class="in" style="width:5em" type="number" step="0.01" value="${esc(r.v)}" data-act="wsSplit" data-a="${esc(id)}" data-i="${i}" data-k="v" aria-label="Value"></td><td class="r"><b>${N((sp.rows[i] || {}).amt || 0)}</b></td><td><button class="btn sm" data-act="wsSplitDel" data-a="${esc(id)}" data-i="${i}" aria-label="Remove">✕</button></td></tr>`).join('');
+  const t = (h, body, cls, tid) => `<div class="wst ${cls || ''}"><div class="row between"><h3>${h}</h3>${tid ? `<button class="btn sm" data-act="wsTile" data-k="${esc(key)}" data-t="${tid}" aria-label="Open ${esc(h)}">Open ›</button>` : ''}</div>${body}</div>`;
+  const kv = L => `<table class="wskv">${L.filter(Boolean).map(([k, v, b]) => `<tr${b ? ' class="b"' : ''}><td>${k}</td><td class="r">${v}</td></tr>`).join('')}</table>`;
+  const sug = (() => { try { return costSuggest(a).filter(x => x.o.date && x.o.date.slice(0, 7) === m); } catch (e) { return []; } })();
+  const next = lk ? 'Done: this month is approved and locked. Share the Report PDF or the Partner statement.' : issues.some(f => f.kind === 'vaHigh') ? 'First: the VA sheet costs more than AliExpress on some orders – open Checks and ask the VA.' : noCost.length && sug.length ? `Next: ${sug.length} of the ${noCost.length} orders without cost have a likely answer – open Costs and press “Use it”.` : noCost.length ? `Next: ${noCost.length} orders have no cost – add the AliExpress export (from the 1st of the month) or the VA sheet.` : issues.some(f => f.s === 'bad') ? 'Next: open Checks and clear the mistakes.' : !row || !row.stm ? 'Next: add the bank / Wise statement so every payout is proven, then approve and lock.' : 'Everything is checked: press “Approve and lock”.';
+  return `<section class="wsacct"><div class="wsnext">➜ ${esc(next)}</div><div class="row between" style="flex-wrap:wrap;gap:6px"><h2 style="margin:0">${esc(a.name)} · ${esc(MLL(m))} ${lk ? '<span class="pill p-ok">Locked</span>' : issues.some(f => f.s === 'bad') ? '<span class="pill p-bad">Mistakes</span>' : issues.length ? '<span class="pill p-warn">To check</span>' : '<span class="pill p-ok">Clean</span>'}</h2>
+    <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm pri" data-act="acctPdf" data-a="${esc(id)}">Report PDF</button><button class="btn sm" data-act="partnerPdf" data-a="${esc(id)}">Partner statement</button><button class="btn sm" data-act="rvOpen" data-a="${esc(id)}" data-m="${esc(m)}">Open full audit</button>${!lk && (K.prefs.viewAs || 'Owner') === 'Owner' ? `<button class="btn sm" data-act="relock" data-a="${esc(id)}" data-m="${esc(m)}">Approve and lock</button>` : ''}</div></div>
+  <div class="wstiles">
+    ${t('Profit and shares', kv([['Sales (buyers paid)', N(c.gross)], ['eBay net', N(c.net)], ['Cost of goods', N(c.cogs + c.aeRef)], ['Profit (payment month)', N(A.profit), 1], sale != null ? ['Profit (sale month)', N(sale), 1] : null, sp.exp ? ['Expenses', N(-sp.exp)] : null]) + `<div style="overflow-x:auto"><table class="wskv wssplit"><tr><th>Role</th><th>Who</th><th>How</th><th>Value</th><th class="r">Amount</th><th></th></tr>${splitRowsHtml}</table></div><div class="row" style="gap:6px;margin-top:6px"><button class="btn sm" data-act="wsSplitAdd" data-a="${esc(id)}">+ Add share</button><span class="muted">Left for the business: <b>${N(sp.left)}</b></span></div>${lk ? '<p class="note">This month is locked: its shares stay as locked. Changes here apply to open months.</p>' : ''}`, 'wide', 'profit')}
+    ${t('Orders', kv([['Orders', c.orders], ['Units sold', c.units], ['Average sale', N(c.orders ? Math.round(c.gross / c.orders) : 0)], ['Refunds', N(c.refunds)], ['Claims', N(c.claims)], ['Orders without cost', `<b>${noCost.length}</b>`]]), '', 'orders')}
+    ${t('eBay fees and money', kv([['Fees on orders', N(c.fo)], ['Fee credits', N(c.cr)], ['Promoted Listings', N(c.ads)], ['Insertion fees', N(c.ins)], ['Shop subscription', N(c.sub)], ['Postage labels', N(c.po)], ['Payouts', N(A.sums.payouts || 0)], ['Still held by eBay', N(-(A.sums.holds || 0))]]), '', 'fees')}
+    ${t('Costs', kv([['From AliExpress export', sold.filter(o => o.costSrc === 'AliExpress export').length], ['From VA sheet', sold.filter(o => o.costSrc === 'VA sheet').length], ['From stock list', sold.filter(o => /stock/i.test(o.costSrc || '')).length], ['Your choice', sold.filter(o => o.costSrc === 'Your choice').length], ['No cost yet', noCost.length], ['AliExpress refunds', N(c.aeRef)]]) + (noCost.length ? `<p class="note">${noCost.slice(0, 5).map(o => esc(o.order)).join(', ')}${noCost.length > 5 ? ' …' : ''}</p>` : ''), noCost.length ? 'warn' : '', 'costs')}
+    ${t(`Checks (${issues.length})`, issues.length ? `<ul class="wsissues">${issues.slice(0, 8).map(f => `<li class="${f.s}">${esc(String(f.t).replace(/<[^>]+>/g, '')).slice(0, 220)}</li>`).join('')}</ul>${issues.length > 8 ? `<p class="note">… ${issues.length - 8} more in the full audit.</p>` : ''}` : '<p>Every check passed.</p>', issues.some(f => f.s === 'bad') ? 'bad' : issues.length ? 'warn' : 'ok', 'checks')}
+    ${fileTile}
+  </div></section>`;
+}
+V.ws = () => {
+  if (!WS.on) wsReset();
+  const keys = wsKeys(), files = wsFiles();
+  const waiting = files.filter(f => f.parts.some(p => !p.acct || p.acct === '*' || p.waiting));
+  return `<style>.wstiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin:10px 0 22px}.wst{border:1px solid var(--line,#d9dee7);border-radius:12px;padding:12px 14px;background:var(--card,#fff)}.wst.wide{grid-column:span 2}@media(max-width:700px){.wst.wide{grid-column:auto}}.wst h3{margin:0 0 8px;font-size:15px}.wst.bad{border-color:#f2a3a3}.wst.warn{border-color:#f0cf7a}.wst.ok{border-color:#9bd3ae}.wskv{width:100%;border-collapse:collapse;font-size:13px}.wskv td,.wskv th{padding:3px 4px;border-bottom:1px solid var(--line,#eee);text-align:left}.wskv td.r,.wskv th.r{text-align:right}.wskv tr.b td{font-weight:700}.wssplit{margin-top:10px}.wssplit .in{padding:3px 5px;font-size:12px}.wsissues{margin:0;padding-left:18px;font-size:13px}.wsissues li.bad{color:#a32020}.wsacct{margin-top:8px}.wslist{max-height:340px;overflow:auto;border:1px solid var(--line,#ddd);border-radius:8px;margin-top:8px}.wsrow{display:flex;gap:8px;align-items:center;padding:6px 8px;border-bottom:1px solid var(--line,#eee)}.wsico{width:1.4em;text-align:center}.wsnext{background:#eaf2ff;border:1px solid #b9d1f7;border-radius:10px;padding:8px 12px;margin:14px 0 8px;font-weight:600}@media (prefers-color-scheme:dark){.wsnext{background:#1c2a40;border-color:#2f4a73}}.wst h3{flex:1}</style>
+  <div class="row between" style="flex-wrap:wrap;gap:8px"><h1 style="margin:0">New audit</h1><div class="row" style="gap:6px"><button class="btn" data-act="wsNew">Start a new audit</button><button class="btn" data-go="control">Control room</button></div></div>
+  <p class="sub">Only the files you bring here are shown. Everything else stays where it is (Control room, History).</p>
+  <div class="card"><h2>1. Bring the files</h2><div class="row" style="gap:6px;flex-wrap:wrap"><input class="in grow" id="wsLink" style="min-width:220px" placeholder="Google Drive link: a file, a folder or a whole Drive" autocomplete="off"><button class="btn pri" data-act="wsLinkGo">Open</button><button class="btn" data-act="wsDevice">Files from this device</button></div><p class="note">A folder link opens the folder below so you can pick files, or read all of it. A file link is read at once. Screenshots, pictures, PDFs, Excel, CSV and Google Sheets are all read.</p></div>
+  ${wsBrowser()}
+  ${WS.busy ? '<div class="card"><b>Reading the files…</b> This takes a few seconds per file.</div>' : ''}
+  ${files.length ? `<div class="card"><h2>2. Result</h2><p class="muted">${files.length} file${files.length > 1 ? 's' : ''} read in this audit${keys.length ? ` · ${keys.length} account-month${keys.length > 1 ? 's' : ''}` : ''}.</p>
+    ${waiting.length ? `<div class="wst warn"><h3>Which account? (${waiting.length})</h3><p class="note">These files have no seller ID inside. Pick the account once.</p>${waiting.map(f => `<div class="row" style="gap:6px;margin:4px 0;flex-wrap:wrap"><span>${esc(f.name)}</span><select class="in" id="a_${esc(f.id)}_0">${K.acc.map(a => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select><button class="btn sm" data-act="setAcct" data-id="${esc(f.id)}" data-p="0">Use this account</button></div>`).join('')}</div>` : ''}
+  </div>${keys.map(wsTiles).join('')}` : ''}`;
+};
+Object.assign(ACT, {
+  wsNew: () => { wsReset(); toast('New audit started. Earlier audits stay in the Control room and History.'); render(); },
+  wsTab: el => { WS.br.tab = el.dataset.t; WS.br.stack = []; WS.br.sel = {}; wsOpen({ kind: el.dataset.t === 'shared' ? 'shared' : el.dataset.t === 'drives' ? 'drives' : 'mine', id: 'root' }); },
+  wsIn: el => { WS.br.stack.push({ id: el.dataset.id, title: el.dataset.t }); WS.br.sel = {}; wsOpen({ kind: 'folder', id: el.dataset.id }); },
+  wsCrumb: el => { WS.br.stack = WS.br.stack.slice(0, +el.dataset.i + 1); const c = WS.br.stack[WS.br.stack.length - 1]; WS.br.sel = {}; wsOpen({ kind: 'folder', id: c.id }); },
+  wsSel: el => { if (el.checked) WS.br.sel[el.dataset.id] = { t: el.dataset.t, f: el.dataset.f === '1' }; else delete WS.br.sel[el.dataset.id]; const b = $('[data-act="wsReadSel"]'); if (b) { const n = Object.keys(WS.br.sel).length; b.disabled = !n; b.textContent = `Read selected (${n})`; } },
+  wsReadSel: async () => { const L = Object.entries(WS.br.sel); if (!L.length) return; await wsRead(L.map(([id, x]) => x.f ? `https://drive.google.com/drive/folders/${id}` : `https://drive.google.com/file/d/${id}/view`).join('\n')); WS.br.sel = {}; },
+  wsReadHere: async () => { const c = WS.br.stack[WS.br.stack.length - 1]; if (c) await wsRead(`https://drive.google.com/drive/folders/${c.id}`); },
+  wsLinkGo: async () => { const i = $('#wsLink'); const v = (i && i.value.trim()) || ''; if (!v) return toast('Paste a Google Drive link first.'); i.value = '';
+    const fm = v.match(/folders\/([\w-]{10,})/), dm = v.match(/drive\/(?:u\/\d+\/)?(?:my-drive|shared-drives|folders\/0A[\w-]+)/);
+    if (/my-drive/.test(v)) { WS.br.stack = []; return wsOpen({ kind: 'mine', id: 'root' }); }
+    if (fm) { WS.br.stack = [{ id: fm[1], title: 'Your link' }]; WS.br.sel = {}; try { const r = await DRV.mcp.callTool('google_drive', 'get_file_metadata', { fileId: fm[1] }); const md = r && (r.payload || r.structuredContent || r); if (md && md.title) WS.br.stack[0].title = md.title; } catch (e) { } return wsOpen({ kind: 'folder', id: fm[1] }); }
+    await wsRead(v); },
+  wsDevice: () => { WS.on = true; pickFiles({}); },
+  wsSplit: el => { const a = acctById(el.dataset.a); if (!a) return; const r = (a.split || [])[+el.dataset.i]; if (!r) return; const k = el.dataset.k; const old = JSON.stringify(r);
+    if (k === 'who') r.who = el.value ? [el.value] : []; else if (k === 'v') r.v = +el.value || 0; else r[k] = el.value;
+    if (old !== JSON.stringify(r)) { changeLog('share', a.name, old, JSON.stringify(r), 'changed in New audit'); save('acc'); invalidate(); render(); } },
+  wsSplitAdd: el => { const a = acctById(el.dataset.a); if (!a) return; (a.split = a.split || []).push({ how: 'pct', role: 'Partner', v: 0, who: [] }); save('acc'); render(); },
+  wsSplitDel: el => { const a = acctById(el.dataset.a); if (!a) return; const r = a.split.splice(+el.dataset.i, 1)[0]; changeLog('share', a.name, JSON.stringify(r), null, 'removed in New audit'); save('acc'); invalidate(); render(); }
+});
+document.addEventListener('change', e => { const t = e.target; if (t && t.dataset && t.dataset.act === 'wsSplit') ACT.wsSplit(t); });
+async function wsRead(text) { WS.on = true; WS.busy = true; render(); try { S.f = {}; rememberUI(); await linkGo(text, { quiet: true }); } catch (e) { logErr(e, 'ws read'); toast('Could not read: ' + e.message); } WS.busy = false; invalidate(); go('ws'); }
+// the device file picker also counts for the workspace
+const _handleFiles38 = typeof handleFiles === 'function' ? handleFiles : null;
+if (_handleFiles38) handleFiles = async function () { const r = await _handleFiles38.apply(this, arguments); if (WS.on && S.view === 'ws') { invalidate(); render(); } return r; };
+// Home "Audit now" opens the workspace for this one audit
+ACT.startAudit = async () => { const i = $('#startLink'); const v = (i && i.value.trim()) || ''; wsReset(); go('ws'); if (v) { const w = $('#wsLink'); if (w) { w.value = v; await ACT.wsLinkGo(); } } };
+GROUPS.find(g => g[0] === 'g_audit')[3].unshift(['ws', 'New audit']); VIEW_NAME.ws = 'New audit';
+
+// tile detail windows: open a tile and see everything behind it
+function wsDetail(key, tid) {
+  const [id, m] = key.split('|'), a = acctById(id), A = getAudit(id, m); if (!a || !A || !A.sums) return '<p>No audit.</p>';
+  const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v || 0) / 100).toFixed(2), c = monthCols(A);
+  const sold = (A.orders || []).filter(o => o.qty > 0 && o.date);
+  if (tid === 'orders') return `<h2>${esc(a.name)} · ${esc(MLL(m))} · Orders (${sold.length})</h2><div class="tw" style="max-height:60vh;overflow:auto"><table class="tbl"><thead><tr><th>Order</th><th>Sold</th><th>Item</th><th class="r">Qty</th><th class="r">Sale</th><th class="r">eBay net</th><th class="r">Cost</th><th>Cost from</th></tr></thead><tbody>${sold.slice(0, 500).map(o => `<tr><td>${esc(o.order)}</td><td>${esc(o.date)}</td><td>${esc((o.title || '').slice(0, 40))}</td><td class="r">${o.qty}</td><td class="r">${N(o.gross)}</td><td class="r">${N(o.net)}</td><td class="r">${o.cost == null ? '<b>none</b>' : N(o.cost)}</td><td>${esc(o.costSrc || '')}</td></tr>`).join('')}</tbody></table></div>`;
+  if (tid === 'fees') return `<h2>${esc(a.name)} · ${esc(MLL(m))} · eBay fees and money</h2><table class="tbl">${[['Sales (buyers paid)', c.gross], ['Refunds', c.refunds], ['Claims', c.claims], ['Final value + regulatory fees', c.fo], ['Fee credits on refunds/claims', c.cr], ['Promoted Listings (net)', c.ads], ['Insertion fees', c.ins], ['Shop subscription', c.sub], ['Postage labels', c.po], ['Other eBay lines', c.other], ['eBay net', c.net], ['Payouts sent', -(A.sums.payouts || 0)], ['Still held by eBay', A.sums.holds || 0]].map(([k, v]) => `<tr><td>${k}</td><td class="r">${N(v)}</td></tr>`).join('')}</table><p class="note">${A.sums.nPayouts || 0} payouts · ${(A.orders || []).length} orders in the Transaction report.</p>`;
+  if (tid === 'costs') { const S2 = (() => { try { return costSuggest(a).filter(x => x.o.date && x.o.date.slice(0, 7) === m); } catch (e) { return []; } })(); const nc = sold.filter(o => o.cost == null && !(o.rpct >= 99));
+    return `<h2>${esc(a.name)} · ${esc(MLL(m))} · Costs</h2>${nc.length ? `<p>${nc.length} order${nc.length > 1 ? 's have' : ' has'} no cost.</p>` : '<p>Every order has a cost.</p>'}${S2.length ? `<table class="tbl"><thead><tr><th>Order</th><th>Suggestion</th><th class="r">Cost</th><th></th></tr></thead><tbody>${S2.map(x => `<tr><td>${esc(x.o.order)}</td><td>${esc(x.why)}</td><td class="r">${N(x.cost)}</td><td><button class="btn sm pri" data-act="sugUse" data-o="${esc(x.o.order)}" data-c="${x.cost}" data-ae="${esc(x.ae)}" data-w="${esc(x.kind === 'ae' ? 'AliExpress match' : 'same product')}">Use it</button></td></tr>`).join('')}</tbody></table>` : ''}${nc.filter(o => !S2.some(x => x.o.order === o.order)).length ? `<p class="note">No suggestion for: ${nc.filter(o => !S2.some(x => x.o.order === o.order)).map(o => esc(o.order)).join(', ')} – these need the AliExpress export or the VA sheet.</p>` : ''}`; }
+  if (tid === 'checks') { reviewModel._all = true; let row; try { row = reviewModel().rows.find(r => r.a.id === id && r.m === m); } finally { reviewModel._all = false; } const F = (row ? row.F : []);
+    return `<h2>${esc(a.name)} · ${esc(MLL(m))} · Checks</h2>${F.length ? `<ul class="wsissues">${F.map(f => `<li class="${f.s}"><b>${f.s === 'bad' ? 'Mistake' : f.s === 'warn' ? 'Check' : 'Note'}:</b> ${esc(String(f.t).replace(/<[^>]+>/g, ''))}</li>`).join('')}</ul>` : '<p>Every check passed.</p>'}`; }
+  if (tid === 'profit') { const h = reportAcct(a); return `<div style="max-height:70vh;overflow:auto">${h || ''}</div>`; }
+  return '';
+}
+ACT.wsTile = el => { let h = ''; try { h = wsDetail(el.dataset.k, el.dataset.t); } catch (e) { logErr(e, 'ws tile'); h = '<p>Could not open this part. The full audit has the same details.</p>'; } layer(`<div class="card" style="max-width:1100px;width:96vw">${h}<div class="row" style="margin-top:10px"><button class="btn" data-act="closeLayer">Close</button></div></div>`); };
+if (!ACT.closeLayer) ACT.closeLayer = () => closeLayer();
 </script>
 </body></html>
