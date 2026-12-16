@@ -1,0 +1,3 @@
+{"seller": "golden-test-seller", "months": {}, "waitAudits": 3,
+ "note": "Fake data of test/golden plus a VA sheet where the VA wrote 4x the real AliExpress cost on two orders. The tool must catch it.",
+ "anomalyHas": ["[bad] VA sheet cost is higher than the AliExpress order on 2 orders: £79.32 more", "19-16170-77741: VA £21.32, AliExpress £5.33", "21-16227-70496: VA £84.44, AliExpress £21.11"]}

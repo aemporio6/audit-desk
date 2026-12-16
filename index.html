@@ -772,7 +772,7 @@ AD.auditEbay = function (txn, orders, ctx) {
     let cost = null, src = '', ae = '', flags = [];
     const man = o.sold ? ((K.prefs.mcost || {})[o.order] || null) : null;
     if (man && man.cost >= 0) { cost = man.cost; src = 'Your choice'; ae = man.ae || ''; if (man.ae && ctx.ae) { const hit = ctx.ae.find(x => String(x.ae) === String(man.ae)); if (hit) { hit._used = true; const rm = String(hit.refund || '').match(/(?:refund completed|full refund issued|refunded)\D{0,12}£\s*([\d,]+(?:\.\d+)?)/i); if (rm) { const rc = Math.round(parseFloat(rm[1].replace(/,/g, '')) * 100); aeExportRef += rc; o.aeRef = rc; } } } }
-    else if (va && va.cost > 0) { cost = va.cost; src = 'VA sheet'; ae = va.ae; if (va.conflict) flags.push('Two different costs in VA sheet'); if (ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 10)); const m = c.find(x => (va.ae && x.ae === va.ae) || (nm && norm(x.buyer) === nm)) || (c.length === 1 ? c[0] : null); if (m) { m._used = true; if (!ae) ae = m.ae; if (Math.abs(m.amount - cost) > 5) flags.push('VA cost differs from AliExpress'); } } }
+    else if (va && va.cost > 0) { cost = va.cost; src = 'VA sheet'; ae = va.ae; if (va.conflict) flags.push('Two different costs in VA sheet'); if (ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 10)); const m = c.find(x => (va.ae && x.ae === va.ae) || (nm && norm(x.buyer) === nm)) || (c.length === 1 ? c[0] : null); if (m) { m._used = true; if (!ae) ae = m.ae; o._aeAmt = m.amount; if (Math.abs(m.amount - cost) > 5) flags.push('VA cost differs from AliExpress'); } } }
     else if (o.skus.length && o.skus.every(s => C.bySku.has(s.sku))) { cost = o.skus.reduce((a, s) => a + C.bySku.get(s.sku).cost * (s.qty || 1), 0); src = 'Stock cost list'; }
     else if (o.sold && ctx.ae && ctx.ae.length && o.pc) { const nm = norm(o.buyer); const c = ctx.ae.filter(x => !x._used && x.pc === o.pc && within(x.date, o.date, -1, 21)); const dd = x => Math.abs((new Date(x.date) - new Date(o.date)) / 864e5); const same = c.filter(x => nm && norm(x.buyer) === nm).sort((x, y) => dd(x) - dd(y))[0]; const c10 = c.filter(x => dd(x) <= 10); const m = same || (c10.length === 1 ? c10[0] : null) || c10.find(x => nm && norm(x.buyer).slice(0, 4) === nm.slice(0, 4)); if (m) { m._used = true; cost = m.amount; src = 'AliExpress export'; ae = m.ae; const rm = String(m.refund || '').match(/(?:refund completed|full refund issued|refunded)\D{0,12}£\s*([\d,]+(?:\.\d+)?)/i); if (rm) { const rc = Math.round(parseFloat(rm[1].replace(/,/g, '')) * 100); aeExportRef += rc; o.aeRef = rc; flags.push('AliExpress refund received'); } else if (/refund|closed/i.test(m.refund + ' ' + m.status) && !/none/i.test(m.refund)) flags.push('AliExpress refund to claim'); } }
     if (o.sold) {
@@ -799,7 +799,7 @@ AD.auditEbay = function (txn, orders, ctx) {
     }
     const profit = o.net - (o.sold && cost ? cost : 0);
     if (o.sold && cost !== null && profit < 0 && !fullyRefunded) flags.push('Loss-making order');
-    OL.push({ aeRef: o.aeRef || 0, post: o.postage || 0, pc: o.pc || "", buyer: o.buyer || "", order: o.order, date: o.date, site: o.site, qty: o.qty, sku: o.skus.map(s => s.sku).join(', '), title: o.titles[0] || '', gross: o.gross, fees: o.fees, ads: o.ads, refund: o.refund + o.claim, net: o.net, cost: cost, costSrc: src, ae, profit: cost !== null || !o.sold ? profit : null, held: o.held, trk: o.trk || (va && va.trk) || '', vaStatus: va ? va.status : '', flags, refunded: fullyRefunded, rtype, rpct, back, claim: o.claim, dispute: o.dispute, refundDate: o.refundDates[0] || null });
+    OL.push({ aeAmt: o._aeAmt != null ? o._aeAmt : null, aeRef: o.aeRef || 0, post: o.postage || 0, pc: o.pc || "", buyer: o.buyer || "", order: o.order, date: o.date, site: o.site, qty: o.qty, sku: o.skus.map(s => s.sku).join(', '), title: o.titles[0] || '', gross: o.gross, fees: o.fees, ads: o.ads, refund: o.refund + o.claim, net: o.net, cost: cost, costSrc: src, ae, profit: cost !== null || !o.sold ? profit : null, held: o.held, trk: o.trk || (va && va.trk) || '', vaStatus: va ? va.status : '', flags, refunded: fullyRefunded, rtype, rpct, back, claim: o.claim, dispute: o.dispute, refundDate: o.refundDates[0] || null });
   });
   // statement matching
   const stm = ctx.statements || []; let payMatch = null, aeMatch = null;
@@ -1016,7 +1016,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.6.3';
+const APPV = '3.6.4';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -5090,6 +5090,25 @@ autoCard = function () {
   const line = on ? `<li><span class="pill p-${st && st.connected ? 'ok' : 'warn'}">${st && st.connected ? 'On' : 'Needs you'}</span> <b>While the tool is closed:</b> the Cloudflare helper checks your Drive folders every hour and emails ${esc((st && st.owner) || 'the owner')} when new files arrive, and on the 5th and 10th if files are still missing.${st && st.lastRun ? ` Last check ${esc(String(st.lastRun.at).slice(0, 16).replace('T', ' '))}${st.lastRun.ok ? '' : ' (failed: ' + esc(st.lastRun.why || '') + ')'}.` : ''}${st && st.lastMail ? ` Last email ${esc(String(st.lastMail.at).slice(0, 10))}${st.lastMail.ok ? '' : ' (not sent – press Connect for good again to allow email)'}.` : ''} <a href="#" data-act="helperRun">Check now</a></li>`
     : `<li><span class="pill p-warn">Needs you</span> <b>While the tool is closed:</b> press “Connect for good” under Stay connected (once, on the Owner's device) and the helper watches your Drive folders every hour and emails you.</li>`;
   return h.replace('<li><span class="pill p-ok">On</span> Missing files', line + '<li><span class="pill p-ok">On</span> Missing files');
+};
+
+/* v3.6.4 — VA cost checks: a VA sheet cost higher than what AliExpress really charged, or far above the usual cost of the same product */
+const _anom364 = anomalies;
+anomalies = function (a) {
+  const out = _anom364.apply(this, arguments);
+  const L = allAudits().filter(x => x.a.id === a.id && x.A && x.A.kind === 'ebay');
+  const sold = L.flatMap(x => (x.A.orders || []).filter(o => o.qty > 0 && o.date).map(o => Object.assign({ _m: x.m }, o)));
+  const put = (m, s, t, money, kind) => (out[m] = out[m] || []).push({ s, t, money: money || 0, kind });
+  const N = v => '£' + (v / 100).toFixed(2), who = a.va ? ` (VA ${a.va})` : '';
+  // 1. VA sheet says more than the AliExpress order that was found for the same buyer
+  L.forEach(({ m }) => { const hi = sold.filter(o => o._m === m && o.costSrc === 'VA sheet' && o.aeAmt != null && o.cost - o.aeAmt > 50);
+    if (hi.length) { const more = hi.reduce((x, o) => x + o.cost - o.aeAmt, 0); put(m, 'bad', `VA sheet cost is higher than the AliExpress order on ${hi.length} order${hi.length > 1 ? 's' : ''}${who}: ${N(more)} more in total. ${hi.slice(0, 6).map(o => `${o.order}: VA ${N(o.cost)}, AliExpress ${N(o.aeAmt)}`).join('; ')}${hi.length > 6 ? ' …' : ''}. The profit uses the VA cost until this is checked.`, more, 'vaHigh'); } });
+  // 2. VA cost far above what the same product usually costs on AliExpress (no AliExpress order found to compare)
+  const key = t => (t || '').toLowerCase().split(/\s+/).slice(0, 5).join(' '), usual = {};
+  sold.filter(o => (o.costSrc === 'AliExpress export' || o.aeAmt != null) && o.qty > 0).forEach(o => { const u = (o.aeAmt != null ? o.aeAmt : o.cost) / o.qty; (usual[key(o.title)] = usual[key(o.title)] || []).push(u); });
+  L.forEach(({ m }) => { const hi = sold.filter(o => o._m === m && o.costSrc === 'VA sheet' && o.aeAmt == null).map(o => { const u = (usual[key(o.title)] || []).slice().sort((x, y) => x - y); if (u.length < 2) return null; const med = u[Math.floor(u.length / 2)] * o.qty; return o.cost > med * 1.5 && o.cost - med > 200 ? Object.assign({ med }, o) : null; }).filter(Boolean);
+    if (hi.length) put(m, 'warn', `${hi.length} VA sheet cost${hi.length > 1 ? 's are' : ' is'} far above what the same product usually costs on AliExpress${who}: ${hi.slice(0, 6).map(o => `${o.order} VA ${N(o.cost)}, usual ${N(Math.round(o.med))}`).join('; ')}. Ask for the AliExpress order or the card payment.`, hi.reduce((x, o) => x + o.cost - Math.round(o.med), 0), 'vaUsual'); });
+  return out;
 };
 </script>
 </body></html>
