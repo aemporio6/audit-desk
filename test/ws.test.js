@@ -49,7 +49,15 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     out.kept = Object.keys(WS.br.sel).length; out.basket = qa('.wschip').length;
     ACT.wsSelClear(); ACT.wsMode({ dataset: { m: 'link' } }); await w(100);
     // many links at once: the folder + one file again (must not double count)
-    q('#wsLinks').value = 'https://drive.google.com/drive/folders/GOLDENfolderGOLDENfolder01\nhttps://drive.google.com/file/d/' + ids[0] + '/view'; await ACT.wsLinksGo(); await w(500);
+    // one folder link opens that folder in the browser
+    q('#wsLinks').value = 'https://drive.google.com/drive/folders/GOLDENfolderGOLDENfolder01'; await ACT.wsLinksGo(); for (let i = 0; i < 20 && qa('.wsrow').length < 3; i++) await w(100);
+    out.oneLink = WS.mode === 'drive' && WS.br.stack.length === 1 && qa('.wsrow').length;
+    // several links: listed under "Your links"; files ticked at once; open the folder, tick all, read the chosen ones
+    q('#wsLinks').value = 'https://drive.google.com/drive/folders/GOLDENfolderGOLDENfolder01\nhttps://drive.google.com/file/d/' + ids[0] + '/view'; await ACT.wsLinksGo(); await w(300);
+    out.linksList = WS.br.tab === 'links' && !WS.br.stack.length && qa('.wsrow').length === 2 && Object.keys(WS.br.sel).length === 1;
+    ACT.wsIn({ dataset: { id: 'GOLDENfolderGOLDENfolder01', t: 'Golden' } }); for (let i = 0; i < 20 && qa('.wsrow').length < 3; i++) await w(100); ACT.wsSelAll(); await w(100);
+    out.crumbBack = !!q('[data-act="wsTab"][data-t="links"]');
+    await ACT.wsReadSel(); await w(500);
     out.log = WS.log.map(x => x.st + ':' + x.name).slice(0, 20); out.logDone = WS.log.filter(x => x.st === 'done').length; out.liveShown = !!q('#wsLive');
     out.cards = qa('.wsacard').length; out.tiles = qa('.wst').length; out.next = (q('.wsnext') || {}).innerText || '';
     out.open = []; for (const t of qa('.wst.click').slice(0, 6)) { ACT.wsTile(t); await w(120); const L = q('#layer'); out.open.push(t.dataset.t + ':' + (L ? L.innerText.length : 0)); closeLayer(); }
@@ -74,7 +82,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   console.log(JSON.stringify(r));
   ok(r.view === 'home' && r.empty, 'Audit is the main screen and starts empty'); ok(r.focus && r.fbarHidden, 'filters are out of the way on the Audit screen'); ok(r.menuAudit, 'menu has Audit first and Dashboard');
   ok(r.rootRows >= 2 && r.listed >= 3, `Drive browser lists folders and files (${r.rootRows}, ${r.listed})`); ok(r.kept === 2 && r.basket === 2, `picks are kept when moving to another folder (${r.kept})`);
-  ok(r.liveShown && r.logDone >= 3, `the screen shows what happens per file (${r.logDone} done)`);
+  ok(r.oneLink >= 3, 'one folder link opens the folder with its files ' + r.oneLink); ok(r.linksList && r.crumbBack, 'several links are listed; a file link is ticked at once; way back to Your links'); ok(r.liveShown && r.logDone >= 3, `the screen shows what happens per file (${r.logDone} done)`);
   ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said');
   ok(r.open.length >= 4 && r.open.every(x => +x.split(':')[1] > 40), 'every tile opens its details ' + r.open.join(' '));
   ok(r.split === 40, 'a share can be changed on the tile'); ok(r.leak === 0, 'a background read does not appear in the audit');

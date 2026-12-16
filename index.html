@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.9.2';
+const APPV = '3.9.3';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2493,7 +2493,7 @@ const GDRIVE = {
   async callTool(server, tool, i) {
     let p;
     if (tool === 'search_files') {
-      const u = new URL(DAPI); u.searchParams.set('q', toV3(i.query)); u.searchParams.set('pageSize', String(Math.min(i.pageSize || 100, 1000))); u.searchParams.set('fields', `nextPageToken,files(${FIELDS})`); u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true'); if (i.pageToken) u.searchParams.set('pageToken', i.pageToken);
+      const u = new URL(DAPI); u.searchParams.set('q', toV3(i.query)); u.searchParams.set('pageSize', String(Math.min(i.pageSize || 100, 1000))); u.searchParams.set('fields', `nextPageToken,files(${FIELDS})`); u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true'); if (/ in parents/.test(u.searchParams.get('q') || '')) u.searchParams.set('corpora', 'allDrives'); if (i.pageToken) u.searchParams.set('pageToken', i.pageToken);
       const j = await (await gwFetch(u)).json(); p = { files: (j.files || []).map(toMeta), nextPageToken: j.nextPageToken };
     } else if (tool === 'get_file_metadata') {
       p = toMeta(await (await gwFetch(`${DAPI}/${i.fileId}?fields=${FIELDS}&supportsAllDrives=true`)).json());
@@ -2570,7 +2570,7 @@ const DEFAULT_ROOTS = [
   { id: '1csVcx33eEm74tV9To6EcdOnAmI7x9bBA2GWF84ZNpJM', name: 'eBay STOCK (cost list)' }
 ];
 const roots = () => { if (!K.prefs.driveRoots) K.prefs.driveRoots = (typeof GW !== 'undefined' && GW.email && !/^aemporio6@gmail\.com$/i.test(GW.email)) ? [] : DEFAULT_ROOTS.slice(); return K.prefs.driveRoots; };
-const driveId = s => { s = String(s || '').trim(); const m = s.match(/\/(?:d|folders)\/([A-Za-z0-9_-]{20,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{20,})/) || s.match(/^([A-Za-z0-9_-]{20,})$/); return m ? m[1] : null; };
+const driveId = s => { s = String(s || '').trim(); const m = s.match(/\/(?:d|folders)\/([A-Za-z0-9_-]{15,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{20,})/) || s.match(/^([A-Za-z0-9_-]{20,})$/); return m ? m[1] : null; };
 async function gcall(tool, input) { const r = await DRV.mcp.callTool(GD, tool, input, { cache: false }); return r; }
 const pay = r => r && r.payload !== undefined ? r.payload : (r && r.structuredContent) || r;
 function findB64(x, depth = 0) { // longest base64-looking string anywhere in the result
@@ -5535,14 +5535,15 @@ if (_handleFiles38) { const _hf39 = handleFiles; handleFiles = async function ()
 // ---- Drive browser: picks are kept while you move between folders and drives ----
 wsBrowser = function () {
   const B = WS.br, cur = B.stack[B.stack.length - 1];
-  const tabs = [['mine', 'My Drive'], ['shared', 'Shared with me'], ['drives', 'Shared drives']];
-  const crumbs = B.stack.map((x, i) => `<a href="#" data-act="wsCrumb" data-i="${i}">${esc(x.title)}</a>`).join(' › ');
+  const tabs = (B.links && B.links.length ? [['links', `Your links (${B.links.length})`]] : []).concat([['mine', 'My Drive'], ['shared', 'Shared with me'], ['drives', 'Shared drives']]);
+  const rootName = { mine: 'My Drive', shared: 'Shared with me', drives: 'Shared drives', links: 'Your links' }[B.tab] || 'Drive';
+  const crumbs = B.stack.length ? `<a href="#" data-act="wsTab" data-t="${B.tab}">${esc(rootName)}</a> › ` + B.stack.map((x, i) => i === B.stack.length - 1 ? `<b>${esc(x.title)}</b>` : `<a href="#" data-act="wsCrumb" data-i="${i}">${esc(x.title)}</a>`).join(' › ') : '';
   const sel = Object.entries(B.sel), ico = f => isFolder(f) ? '📁' : /image/.test(f.mimeType) ? '🖼' : /pdf/.test(f.mimeType) ? '📄' : /sheet|excel|csv/.test(f.mimeType) ? '📊' : '📄';
   const list = B.items == null ? `<p class="muted">${cur || B.loading ? 'Opening…' : 'Choose where to look: My Drive, Shared with me or Shared drives.'}</p>` : !B.items.length ? `<p class="muted">${B.err ? esc(B.err) : 'Nothing here.'}</p>` :
     `<div class="wslist">${B.items.map(f => `<label class="wsrow"><input type="checkbox" data-act="wsSel" data-id="${esc(f.id)}" data-t="${esc(f.title)}" data-f="${isFolder(f) ? 1 : 0}" ${B.sel[f.id] ? 'checked' : ''}><span class="wsico" aria-hidden="true">${ico(f)}</span><span class="grow">${esc(f.title)}</span>${isFolder(f) ? `<button class="btn sm" data-act="wsIn" data-id="${esc(f.id)}" data-t="${esc(f.title)}">Open ›</button>` : ''}</label>`).join('')}</div>`;
-  return `<div class="row" style="gap:6px;flex-wrap:wrap">${tabs.map(t => `<button class="btn sm ${B.tab === t[0] && !B.stack.length && B.items ? 'pri' : ''}" data-act="wsTab" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
+  return `<div class="row" style="gap:6px;flex-wrap:wrap">${tabs.map(t => `<button class="btn sm ${B.tab === t[0] && (B.items || B.stack.length) ? 'pri' : ''}" data-act="wsTab" data-t="${t[0]}">${t[1]}</button>`).join('')}</div>
   ${crumbs ? `<div class="note" style="margin:8px 0">${crumbs}</div>` : ''}${list}
-  ${B.items && B.items.length ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" data-act="wsSelAll">Select all here</button>${cur ? `<button class="btn sm" data-act="wsReadHere">Read everything in “${esc(cur.title)}”</button>` : ''}</div>` : ''}
+  ${B.items && B.items.length ? `<div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn sm" data-act="wsSelAll">Select all here</button>${cur ? `<button class="btn sm" data-act="wsReadHere">Read everything in “${esc(cur.title)}”</button>` : B.tab === 'links' ? '<button class="btn sm" data-act="wsReadLinks">Read everything in your links</button>' : ''}</div>` : ''}
   ${sel.length ? `<div class="wsbasket"><b>Chosen (${sel.length}):</b> ${sel.map(([id, x]) => `<span class="wschip">${x.f ? '📁' : '📄'} ${esc(x.t)} <button class="lnk" data-act="wsUnsel" data-id="${esc(id)}" aria-label="Remove ${esc(x.t)}">✕</button></span>`).join('')}</div>` : ''}
   <div class="row" style="gap:6px;margin-top:10px"><button class="btn pri" data-act="wsReadSel" ${sel.length ? '' : 'disabled'}>Read chosen (${sel.length})</button>${sel.length ? '<button class="btn sm" data-act="wsSelClear">Clear</button>' : ''}</div>`;
 };
@@ -5597,8 +5598,8 @@ function wsView() {
   const waiting = files.filter(f => f.parts.some(p => (p.waiting || !p.acct) && p.kind !== 'unknown' && !p.notNeeded && !p.ignored));
   const st = keys.map(wsStat), ok = st.filter(s => s.ok);
   const mode = WS.mode, seg = [['link', 'Paste links'], ['drive', 'Pick in Google Drive'], ['device', 'From this device']];
-  const bring = mode === 'drive' ? wsBrowser() : mode === 'device' ? `<button class="btn pri big" data-act="wsDevice">Choose files…</button><p class="note">Sheets (Excel, CSV, Google Sheets downloads), PDF, screenshots and pictures. Pick as many as you like at once.</p>` :
-    `<textarea class="in" id="wsLinks" rows="3" style="width:100%" placeholder="Paste Google Drive links here – files or folders, from any Drive or shared drive. One per line, as many as you like."></textarea><div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn pri" data-act="wsLinksGo">Read the links</button><span class="note">A folder link reads every file in it and in its sub-folders. To pick only some files, use “Pick in Google Drive”.</span></div>`;
+  const bring = mode === 'drive' ? `<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:nowrap"><input class="in grow" id="wsLinks" style="min-width:0" placeholder="Paste any Drive, folder or file link to open it here" autocomplete="off"><button class="btn" data-act="wsLinksGo">Open</button></div>` + wsBrowser() : mode === 'device' ? `<button class="btn pri big" data-act="wsDevice">Choose files…</button><p class="note">Sheets (Excel, CSV, Google Sheets downloads), PDF, screenshots and pictures. Pick as many as you like at once.</p>` :
+    `<textarea class="in" id="wsLinks" rows="3" style="width:100%" placeholder="Paste Google Drive links here – files or folders, from any Drive or shared drive. One per line, as many as you like."></textarea><div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn pri" data-act="wsLinksGo">Open the links</button><span class="note">Each link opens below with its drives, folders and files. Open any folder, tick the files you want, then press “Read chosen” – or “Read everything”.</span></div>`;
   const busy = WS.busy || WS.devBusy;
   return `<div class="wshero"><div><h1>Audit</h1><p class="sub" style="margin:2px 0 0">${files.length ? `This audit: ${files.length} file${files.length > 1 ? 's' : ''}${accts.length ? ` · ${accts.length} account${accts.length > 1 ? 's' : ''}` : ''}. Only these are shown here.` : 'Bring the files for this audit. Only what you bring is shown here – earlier audits stay in the Dashboard and History.'}</p></div><div class="row" style="gap:6px;flex-wrap:wrap">${files.length ? '<button class="btn" data-act="wsNew">Start a new audit</button>' : ''}<button class="btn" data-go="dash">Dashboard</button></div></div>
   <div class="card wsbring"><h2><span class="wsnum">1</span> Bring the files</h2><div class="wsseg" role="tablist">${seg.map(([k, l]) => `<button role="tab" aria-selected="${mode === k}" class="${mode === k ? 'on' : ''}" data-act="wsMode" data-m="${k}">${l}</button>`).join('')}</div><div class="wsbringbody">${bring}</div></div>
@@ -5685,5 +5686,34 @@ VIEW_NAME.home = 'Audit'; VIEW_NAME.ws = 'Audit'; VIEW_NAME.dash = 'Dashboard';
 const _gwBanner39 = gwBanner; gwBanner = function () { if (S.view === 'home' || S.view === 'ws') { try { return _gwBanner37() || ''; } catch (e) { return ''; } } return _gwBanner39.apply(this, arguments); };
 const _render39 = render;
 render = function () { if (S.view === 'ws') S.view = 'home'; try { document.body.classList.toggle('wsfocus', S.view === 'home'); } catch (e) { } const r = _render39.apply(this, arguments); try { const b = document.querySelector('#mob [data-go="home"]'); if (b && !/Audit/.test(b.textContent)) b.innerHTML = '<span>✓</span>Audit'; } catch (e) { } return r; };
+
+/* v3.9.3 — a pasted link opens in the Drive browser: drives, folders, files; open folders, tick files, read the chosen ones */
+WS.br.links = WS.br.links || [];
+ACT.wsLinksGo = async () => {
+  const i = $('#wsLinks'); const v = (i && i.value.trim()) || ''; if (!v) return toast('Paste one or more Google Drive links first.');
+  const L = String(v).match(/https?:\/\/(?:drive|docs)\.google\.com\/(?:(?!https?:\/\/)[^\s"'<>,])+/gi) || [];
+  if (!L.length) return toast('No Google Drive link found in what you pasted.');
+  if (typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) { toast('Sign in with Google first. Then press the button again – your links stay in the box.'); try { gwSignIn(); } catch (e) { } return; }
+  i.value = ''; WS.mode = 'drive'; const B = WS.br; let first = null, n = 0;
+  wsLog('Your links', 'run', `Opening ${L.length} link${L.length > 1 ? 's' : ''}…`); render();
+  for (const l of L) {
+    if (/\/my-drive/.test(l)) { first = first || { special: 'mine' }; continue; }
+    if (/shared-with-me/.test(l)) { first = first || { special: 'shared' }; continue; }
+    if (/\/shared-drives\/?(\?|$)/.test(l)) { first = first || { special: 'drives' }; continue; }
+    const id = (l.match(/\/(?:d|folders|drives)\/([A-Za-z0-9_-]{10,})/) || l.match(/[?&]id=([A-Za-z0-9_-]{10,})/) || [])[1]; if (!id) continue;
+    let md = null; try { const r = await DRV.mcp.callTool('google_drive', 'get_file_metadata', { fileId: id }); md = r && (r.payload || r.structuredContent || r); } catch (e) { }
+    if (!md || !(md.title || md.name)) { wsLog(l.slice(0, 80), 'bad', `No access to this link. Ask the owner to share it with ${GW.email || 'your Google account'} (view is enough).`); continue; }
+    const it = { id, title: md.title || md.name, mimeType: md.mimeType || '' }; if (!B.links.some(x => x.id === id)) B.links.push(it); n++;
+    if (isFolder(it)) { first = first || it; } else B.sel[id] = { t: it.title, f: false };
+  }
+  const e = WS.log.find(x => x.name === 'Your links'); if (e) { e.st = 'done'; e.msg = n ? `${n} link${n > 1 ? 's' : ''} opened below. Open the folders, tick what you want, then press “Read chosen”.` : 'Nothing could be opened.'; }
+  if (first && first.special) { B.tab = first.special; B.stack = []; return wsOpen({ kind: first.special, id: 'root' }); }
+  if (n === 1 && first) { B.tab = 'links'; B.stack = [{ id: first.id, title: first.title }]; return wsOpen({ kind: 'folder', id: first.id }); }
+  B.tab = 'links'; B.stack = []; B.items = B.links.slice(); render();
+};
+const _wsTab393 = ACT.wsTab;
+ACT.wsTab = el => { if (el.dataset.t === 'links') { WS.br.tab = 'links'; WS.br.stack = []; WS.br.items = WS.br.links.slice(); return render(); } return _wsTab393(el); };
+ACT.wsReadLinks = async () => { const L = WS.br.links; if (!L.length) return; await wsRead(L.map(x => isFolder(x) ? `https://drive.google.com/drive/folders/${x.id}` : `https://drive.google.com/file/d/${x.id}/view`).join('\n')); };
+const _wsReset393 = wsReset; wsReset = function () { _wsReset393.apply(this, arguments); WS.br.links = []; };
 </script>
 </body></html>
