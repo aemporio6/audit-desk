@@ -35,7 +35,7 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
   for (const EXP of EXPS) {
   const got = await pg.evaluate((seller) => {
     const L0 = allAudits().filter(x => x.A && x.A.kind === 'ebay'); const L = L0.filter(x => x.a.seller === seller || x.a.name === seller || (x.a.ids || []).includes(seller)); if (!L.length) return null; const a = L[0].a;
-    const F = acctFigures(a); const rv = reviewModel(); const rows = rv.rows.filter(r => r.a.id === a.id);
+    const F = acctFigures(a); reviewModel._all = true; const rv = reviewModel(); reviewModel._all = false; const rows = rv.rows.filter(r => r.a.id === a.id);
     const noCost = []; rows.forEach(r => r.noCost.forEach(o => noCost.push(o.order)));
     const held = {}; L.forEach(x => Object.entries(x.A.holdAmt || {}).forEach(([o, v]) => { held[o] = (held[o] || 0) + v; })); Object.keys(held).forEach(o => { if (held[o] >= 0) delete held[o]; });
     let txt = ''; try { const d = document.createElement('div'); d.innerHTML = reportAcct(a); txt = d.innerText; } catch (e) { txt = 'ERR ' + e.message; }
@@ -66,7 +66,7 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
   }
   // new screens work on the same data, and checking the folder again never counts anything twice
   const more = await pg.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const a = allAudits()[0].a; const p0 = acctFigures(a).total.profit, f0 = FILES.length;
-    const out = {}; for (const v of ['control', 'home', 'review', 'settings']) { go(v); await w(300); out[v] = document.querySelector('#view').innerText.length; }
+    const out = {}; for (const v of ['control', 'home', 'review', 'settings', 'history']) { go(v); await w(300); out[v] = document.querySelector('#view').innerText.length; }
     out.partner = /Partner statement/.test(partnerHTML(a) || ''); out.sug = Array.isArray(costSuggest(a)); out.anom = typeof anomalies(a) === 'object';
     await watchRun(true); await w(500); out.same = acctFigures(a).total.profit === p0 && FILES.length === f0; return out; });
   ok(more.control > 200 && more.home > 100 && more.review > 100 && more.settings > 100, 'Control room, Home, Data review and Settings show');

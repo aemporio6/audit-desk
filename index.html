@@ -505,6 +505,28 @@ R.push({
   }
 });
 
+// VA order sheet made from the eBay orders list, with the cost typed in a column that has no name (e.g. "farzana sale")
+R.push({
+  kind: 'va_sheet', label: 'VA order sheet (cost per order)', platform: 'Any',
+  _find(sh) {
+    const rows = sh.rows || []; for (let hi = 0; hi < Math.min(15, rows.length); hi++) { const H = (rows[hi] || []).map(x => String(x == null ? '' : x)); const oc = findCol(H, VA.order), tc = findCol(H, ['Total price', 'Sold for', 'Total', 'Sale price']); if (oc < 0 || tc < 0) continue;
+      const blanks = H.map((h, i) => h.trim() ? -1 : i).filter(i => i > -1 && i > oc); let best = -1, bestScore = 0;
+      blanks.forEach(ci => { let n = 0, ok = 0; for (let r = hi + 1; r < rows.length; r++) { const row = rows[r] || []; if (!cleanOrder(row[oc])) continue; const c = num(row[ci]), t = num(row[tc]); if (c == null || isNaN(c)) continue; n++; if (c > 0 && t != null && c <= t * 1.2) ok++; } const sc = n >= 5 ? ok / n : 0; if (sc > bestScore) { bestScore = sc; best = ci; } });
+      if (best > -1 && bestScore >= 0.6) return { hi, oc, tc, cc: best, H }; }
+    return null;
+  },
+  detect(sh) { return vaHeader(sh.rows) > -1 ? 0 : (this._find(sh) ? 0.92 : 0); },
+  parse(sh) {
+    const f = this._find(sh), rows = sh.rows, { hi, oc, cc, H } = f, note = findCol(H, ['My item note', 'Item note', 'Note', 'AliExpress order', 'Source order']), qi = findCol(H, ['Quantity', 'Qty']), si = findCol(H, ['Custom label', 'SKU']), di = findCol(H, ['Sale date', 'Order date', 'Date']);
+    const out = [], aside = []; let damaged = 0;
+    for (let r = hi + 1; r < rows.length; r++) { const row = rows[r] || []; const o = cleanOrder(row[oc]); if (!o) { if (row.filter(x => String(x).trim()).length >= 3) aside.push({ row: r + 1, reason: 'No eBay order number in this row', values: row.slice(0, 8).map(v => String(v).slice(0, 40)) }); continue; }
+      const rawAe = note > -1 ? row[note] : null; let ae = rawAe == null ? '' : (typeof rawAe === 'number' ? Math.round(rawAe).toString() : String(rawAe).trim()); if (/^\d(\.\d+)?E\+\d+$/i.test(ae) || (/^\d{13,}$/.test(ae) && /0{5,}$/.test(ae))) { damaged++; ae = ''; } else ae = ae.replace(/[^\d]/g, '');
+      out.push({ row: r + 1, order: o, cost: P(row[cc]), costRaw: num(row[cc]), ae: ae.length >= 8 ? ae : '', qty: qi > -1 ? num(row[qi]) : null, status: '', earn: null, trk: '', sku: si > -1 ? String(row[si] || '') : '', date: di > -1 ? AD.parseDate(row[di]) : null }); }
+    if (damaged) aside.push({ row: 0, reason: `${damaged} AliExpress order numbers were spoiled by Excel (shown like 3.07826E+15), so they cannot be matched. Save the sheet with that column as text.`, values: [] });
+    return { rows: out, count: out.length, aside, cols: { order: H[oc], cost: '(column without a name, read as the cost)', ae: note > -1 ? H[note] : null }, unusedCols: [], extra: {}, guessedCost: true };
+  }
+});
+
 // Own-stock cost list: SKU + a cost column (Total preferred)
 R.push({
   kind: 'stock_cost', label: 'Stock cost list (cost per SKU)', platform: 'Any',
@@ -1016,7 +1038,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.6.4';
+const APPV = '3.7.0';
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -3109,7 +3131,7 @@ crumbs = function () {
 function nextList() {
   const L = [];
   try {
-    const chk = new Set(activeParts().filter(p => p.check && !p.checked && !p.ignored && p.kind !== 'unknown').map(p => p._file.id)).size;
+    const chk = new Set(activeParts().filter(p => p.check && !p.checked && !p.ignored && p.kind !== 'unknown' && !K.locks[p.acct + '|' + p.month] && !(p.month && typeof winStart === 'function' && p.month < winStart())).map(p => p._file.id)).size;
     if (chk) L.push({ t: `${chk} file${chk > 1 ? 's were' : ' was'} placed by a best guess. One look and they are done.`, b: 'Check them', act: 'nxGo', v: 'home' });
     const m0 = AD.addMonths(thisMonth(), -1);
     K.acc.filter(accPass).forEach(a => {
@@ -5110,5 +5132,88 @@ anomalies = function (a) {
     if (hi.length) put(m, 'warn', `${hi.length} VA sheet cost${hi.length > 1 ? 's are' : ' is'} far above what the same product usually costs on AliExpress${who}: ${hi.slice(0, 6).map(o => `${o.order} VA ${N(o.cost)}, usual ${N(Math.round(o.med))}`).join('; ')}. Ask for the AliExpress order or the card payment.`, hi.reduce((x, o) => x + o.cost - Math.round(o.med), 0), 'vaUsual'); });
   return out;
 };
+
+/* v3.7 — simple start, nothing hidden by mistake, months that cannot be audited are said, old months go to History */
+// 1) the working window: this month and the two before it; older months live in History
+function winStart() { return AD.addMonths(thisMonth(), -2); }
+S.showOld = false;
+// 2) filters must never hide work silently
+function filterHides() {
+  if (!S.f || !Object.values(S.f).some(v => v && v.length)) return null;
+  const keys = new Set(); activeParts().forEach(p => { if (p.acct && p.acct !== '*' && p.month) keys.add(p.acct + '|' + p.month); });
+  let hid = 0; const accs = new Set(); keys.forEach(k => { const [id, m] = k.split('|'), a = acctById(id); if (a && (!accPass(a) || !monthPass(m))) { hid++; accs.add(a.name); } });
+  return hid ? { hid, accs: [...accs] } : null;
+}
+const _gwBanner37 = gwBanner;
+gwBanner = function () { let h = ''; try { h = _gwBanner37.apply(this, arguments) || ''; } catch (e) { } try { const f = filterHides(); if (f) h += `<div class="card" style="border-color:#f0cf7a;background:#fff8e1;color:#4a3800"><b>Filters are on.</b> ${f.hid} account-month${f.hid > 1 ? 's are' : ' is'} hidden (${esc(f.accs.slice(0, 6).join(', '))}${f.accs.length > 6 ? ' …' : ''}). <button class="btn sm pri" data-act="clearAll">Show everything</button></div>`; } catch (e) { } return h; };
+const _linkGo37 = linkGo;
+linkGo = async function (text, hint) {
+  const n0 = FILES.length; const r = await _linkGo37.apply(this, arguments);
+  try { const fresh = FILES.slice(n0).flatMap(f => f.parts).filter(p => p.acct && p.acct !== '*'); if (fresh.some(p => { const a = acctById(p.acct); return a && (!accPass(a) || (p.month && !monthPass(p.month))); })) { S.f = {}; rememberUI(); toast('Filters were cleared so you can see the new files.'); render(); } } catch (e) { }
+  return r;
+};
+// 3) account-months that have files but cannot be audited yet, and why
+function notAudited() {
+  const by = {}; activeParts().forEach(p => { if (!p.acct || p.acct === '*' || !p.month || p.ignored) return; const k = p.acct + '|' + p.month; (by[k] = by[k] || new Set()).add(p.kind); });
+  const NAME = { ebay_txn: 'eBay Transaction report', ebay_orders: 'eBay Orders report', va_sheet: 'VA sheet', ae_orders: 'AliExpress export', screenshot: 'Seller Hub screenshot', statement: 'bank / Wise statement', market_sales: 'sales file', stock_cost: 'stock list', pdf: 'PDF', stmt_image: 'statement picture' };
+  const out = []; Object.entries(by).forEach(([k, kinds]) => { const [id, m] = k.split('|'), a = acctById(id); if (!a) return; let A = null; try { A = getAudit(id, m); } catch (e) { }
+    const ok = A && !A.error && A.sums; if (ok) return; const plat = (a.Platform || 'eBay');
+    const need = /ebay/i.test(plat) ? (!kinds.has('ebay_txn') ? ['eBay Transaction report'] : []) : (!kinds.has('market_sales') ? [plat + ' sales / settlement file'] : []);
+    out.push({ a, m, have: [...kinds].map(x => NAME[x] || x), need, err: A && A.error ? String(A.error) : '' }); });
+  return out.sort((x, y) => x.m < y.m ? 1 : -1);
+}
+function notAuditedCard() {
+  const L = notAudited().filter(x => S.showOld || x.m >= winStart());
+  const wait = FILES.filter(f => !f._hist && f.parts.some(p => (!p.acct || p.acct === '*' || p.waiting) && ['va_sheet', 'screenshot', 'ae_orders', 'statement', 'stmt_image', 'pdf'].includes(p.kind)));
+  const W = wait.length ? `<div class="card" style="border-color:#f0cf7a"><h2>Waiting for their eBay report (${wait.length})</h2><p class="muted">These files have no seller ID inside, so the tool places them with the account whose eBay Transaction report is in the same folder or has the same orders. Add that report (or pick the account on Home › Check them).</p><ul>${wait.slice(0, 12).map(f => `<li>${esc(f.name)} – ${esc(f.parts.map(p => p.kind.replace('_', ' ')).join(', '))}</li>`).join('')}</ul></div>` : '';
+  if (!L.length) return W;
+  return W + `<div class="card" style="border-color:#f2a3a3"><h2>Cannot audit yet (${L.length})</h2><p class="muted">These accounts have files for the month, but the file the audit is built on is missing. Put it in the same Drive folder; the audit starts by itself.</p><ul>${L.map(x => `<li><b>${esc(x.a.name)} · ${esc(MLL(x.m))}</b> – has ${esc(x.have.join(', '))}. ${x.need.length ? `<b>Missing: ${esc(x.need.join(', '))}</b>` : esc(x.err || 'The file could not be read.')}</li>`).join('')}</ul></div>`;
+}
+// 4) Control room and Data review: only the working window unless "Show older months"
+const _controlModel37 = controlModel;
+controlModel = function () { reviewModel._all = true; let C; try { C = _controlModel37.apply(this, arguments); } finally { reviewModel._all = false; } if (S.showOld) return C; const w = winStart(); const older = C.months.filter(m => m < w); C.olderOpen = older.reduce((n, m) => n + C.accts.filter(a => { const r = C.cell[a.id + '|' + m]; return r && !r.locked; }).length, 0); C.months = C.months.filter(m => m >= w); C.todo = C.todo.filter(x => x.m >= w); return C; };
+const _vcontrol37 = V.control;
+V.control = function () { let h = _vcontrol37.apply(this, arguments); const C = (() => { try { return controlModel(); } catch (e) { return {}; } })();
+  const tog = `<div class="row" style="gap:8px;align-items:center;margin:4px 0 8px"><button class="btn sm" data-act="toggleOld">${S.showOld ? 'Show only the last 3 months' : 'Show older months too'}</button>${!S.showOld && C.olderOpen ? `<span class="muted">${C.olderOpen} older month${C.olderOpen > 1 ? 's are' : ' is'} not locked yet – see History.</span>` : ''}<button class="btn sm" data-go="history">History</button></div>`;
+  return notAuditedCard() + h.replace('<div class="ctiles">', tog + '<div class="ctiles">').replace('No audits yet. Add files or a Drive link and every account and month appears here.', notAudited().length ? 'No audit could be built yet – see "Cannot audit yet" above.' : 'No audits yet. Add files or a Drive link and every account and month appears here.'); };
+const _vreview37 = V.review;
+V.review = function () { return notAuditedCard() + _vreview37.apply(this, arguments); };
+const _reviewModel37 = reviewModel;
+reviewModel = function () { const R = _reviewModel37.apply(this, arguments); if (!S.showOld && !reviewModel._all) { const w = winStart(); R.rowsAll = R.rows; R.rows = R.rows.filter(r => r.m >= w); } return R; };
+// everything that must see all months (reports, golden tests, partner statement) asks for all rows
+const _reportAcct37 = reportAcct; reportAcct = function () { reviewModel._all = true; try { return _reportAcct37.apply(this, arguments); } finally { reviewModel._all = false; } };
+const _costSuggest37 = costSuggest; costSuggest = function () { reviewModel._all = true; try { return _costSuggest37.apply(this, arguments); } finally { reviewModel._all = false; } };
+const _missingFiles37 = missingFiles; missingFiles = function () { reviewModel._all = true; try { return _missingFiles37.apply(this, arguments); } finally { reviewModel._all = false; } };
+ACT.toggleOld = () => { S.showOld = !S.showOld; render(); };
+// 5) History: every account, every older month (locked or not), with a filter
+const _vhistory37 = V.history;
+V.history = function () {
+  const w = winStart(), all = []; reviewModel._all = true; let rv; try { rv = reviewModel(); } finally { reviewModel._all = false; }
+  rv.rows.filter(r => r.m < w).forEach(r => all.push({ a: r.a, m: r.m, r }));
+  Object.keys(K.history).forEach(k => { const [id, m] = k.split('|'); const a = acctById(id); if (a && !all.some(x => x.a.id === id && x.m === m)) all.push({ a, m, h: K.history[k] }); });
+  const fa = S.histAcct || '', fy = S.histYear || '';
+  const years = [...new Set(all.map(x => x.m.slice(0, 4)))].sort().reverse();
+  const L = all.filter(x => (!fa || x.a.id === fa) && (!fy || x.m.startsWith(fy))).sort((x, y) => x.a.name.localeCompare(y.a.name) || y.m.localeCompare(x.m));
+  const groups = {}; L.forEach(x => (groups[x.a.id] = groups[x.a.id] || []).push(x));
+  return `<h1>History</h1><p class="sub">Months before ${esc(MLL(w))} are kept here, per account. Nothing is deleted: the files stay in Drive and in the tool. The main screens start from ${esc(MLL(w))}.</p>
+  <div class="card row" style="gap:8px;flex-wrap:wrap"><select class="in" data-act="histAcct"><option value="">All accounts</option>${K.acc.map(a => `<option value="${esc(a.id)}" ${fa === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select><select class="in" data-act="histYear"><option value="">All years</option>${years.map(y => `<option ${fy === y ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+  ${Object.keys(groups).length ? Object.values(groups).map(G => `<div class="card"><h2>${esc(G[0].a.name)}</h2><div class="tw"><table><thead><tr><th>Month</th><th>Status</th><th class="r">eBay net</th><th class="r">Profit</th><th></th></tr></thead><tbody>${G.map(x => { const lk = K.locks[x.a.id + '|' + x.m] || x.h; const net = x.r ? x.r.A.sums.net : x.h.net, pr = x.r ? x.r.A.profit : x.h.profit;
+    return `<tr><td>${esc(MLL(x.m))}</td><td>${lk ? 'Locked ' + esc(String(lk.at || lk.lockedAt || '').slice(0, 10)) : x.r && x.r.bad ? 'Open · ' + x.r.bad + ' mistake' + (x.r.bad > 1 ? 's' : '') : 'Open'}</td><td class="r">${fmt(net || 0)}</td><td class="r">${fmt(pr || 0)}</td><td style="white-space:nowrap">${x.r ? `<button class="btn sm" data-act="rvOpen" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Open</button> ` : ''}<button class="btn sm" data-act="acctPdf" data-a="${esc(x.a.id)}">Report PDF</button></td></tr>`; }).join('')}</tbody></table></div></div>`).join('') : '<div class="card"><p>No older months.</p></div>'}
+  ${Object.keys(K.history).length ? `<details class="card"><summary>Archived (locked) months – full list</summary>${_vhistory37()}</details>` : ''}`;
+};
+document.addEventListener('change', e => { const t = e.target; if (!t || !t.dataset) return; if (t.dataset.act === 'histAcct') { S.histAcct = t.value; render(); } if (t.dataset.act === 'histYear') { S.histYear = t.value; render(); } });
+if (!GROUPS.find(g => g[0] === 'g_audit')[3].some(x => x[0] === 'history')) GROUPS.find(g => g[0] === 'g_audit')[3].push(['history', 'History']); VIEW_NAME.history = 'History';
+// 6) Home starts with one simple box: paste the link, press Audit
+function startCard() {
+  const C = (() => { try { return controlModel(); } catch (e) { return null; } })();
+  return `<div class="card" style="border:2px solid var(--accent,#2f6fdb)"><h2 style="margin-top:0">Audit</h2><p class="muted" style="margin:4px 0 8px">Paste the Google Drive link of the folder (or file) with the month's reports and press <b>Audit now</b>. The tool reads everything, splits it by account and month, and shows the result.</p>
+  <div class="row" style="gap:6px;flex-wrap:wrap"><input class="in grow" id="startLink" style="min-width:220px" placeholder="Google Drive link (folder or file)" autocomplete="off"><button class="btn pri" data-act="startAudit">Audit now</button><button class="btn" data-act="startFiles">Add files from this device</button></div>
+  ${C && C.accts && C.accts.length ? `<div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><button class="btn sm" data-go="control">Control room – ${C.T.bad} mistake${C.T.bad === 1 ? '' : 's'}, ${C.T.warn} to check</button><button class="btn sm" data-go="review">Data review</button><button class="btn sm" data-go="history">History</button></div>` : ''}</div>`;
+}
+Object.assign(ACT, {
+  startAudit: async () => { const i = $('#startLink'); const v = i && i.value.trim(); if (!v) { toast('Paste the Google Drive link first.'); return; } if (typeof gwOk === 'function' && typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) { toast('Connect Google first (button at the top), then press Audit now again.'); return; } i.value = ''; S.f = {}; rememberUI(); await linkGo(v, {}); try { const n = notAudited().length; go(allAudits().length ? 'control' : (n ? 'control' : 'review')); } catch (e) { } },
+  startFiles: () => go('add')
+});
+const _vhome37 = V.home; V.home = function () { return startCard() + _vhome37.apply(this, arguments); };
 </script>
 </body></html>
