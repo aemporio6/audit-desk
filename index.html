@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.9.3';
+const APPV = '3.10.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5715,5 +5715,116 @@ const _wsTab393 = ACT.wsTab;
 ACT.wsTab = el => { if (el.dataset.t === 'links') { WS.br.tab = 'links'; WS.br.stack = []; WS.br.items = WS.br.links.slice(); return render(); } return _wsTab393(el); };
 ACT.wsReadLinks = async () => { const L = WS.br.links; if (!L.length) return; await wsRead(L.map(x => isFolder(x) ? `https://drive.google.com/drive/folders/${x.id}` : `https://drive.google.com/file/d/${x.id}/view`).join('\n')); };
 const _wsReset393 = wsReset; wsReset = function () { _wsReset393.apply(this, arguments); WS.br.links = []; };
+
+/* v3.10 — easy to read and clear as glass: bigger bold text, colours that mean something (same meaning everywhere),
+   a guide that says what to do now, "How the profit was worked out" and "How sure is this audit" on every account-month */
+(function () { const st = document.createElement('style'); st.id = 'v310css'; st.textContent = `
+:root{--teal:#0f7c8a;--teal-soft:#e0f4f6;--slate:#56657a;--slate-soft:#edf1f6;--purple:#6b4fbb;--purple-soft:#efeafc;--ok-soft:#e3f5ea;--warn-soft:#fdf1dc;--bad-soft:#fde8e6;--accent-soft:#e6efff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--teal:#5fd0dc;--teal-soft:#12323a;--slate:#a6b3c4;--slate-soft:#212b37;--purple:#b9a6f5;--purple-soft:#2a2342}}
+:root[data-theme="dark"]{--teal:#5fd0dc;--teal-soft:#12323a;--slate:#a6b3c4;--slate-soft:#212b37;--purple:#b9a6f5;--purple-soft:#2a2342}
+body{font-size:16px;line-height:1.5}h1{font-size:27px;font-weight:800;letter-spacing:-.01em}h2{font-size:18px;font-weight:750}h3{font-weight:750}
+.note{font-size:13.5px}.sub{font-size:15px}.btn{font-size:15px;font-weight:700;padding:9px 16px;border-radius:10px}.btn.sm{font-size:14px;padding:7px 12px}.in{font-size:15px}
+.pill{font-size:13px;padding:3px 10px;font-weight:700}.nav{font-size:15.5px}
+.wst h3{font-size:17px}.wskv{font-size:15px}.wskv td,.wskv th{padding:6px 6px}.wskv th{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}.wsissues{font-size:14.5px}.wsissues li{margin:4px 0}
+.wst{border-radius:14px;padding:14px 16px;border-width:1.5px}.wssum b{font-size:24px}.wssum span{font-size:13.5px;font-weight:600}
+.wsnext{font-size:16px}.wsmh{font-size:20px!important}.wslog li b{font-size:15.5px}
+/* colour meaning: teal = money in · slate = money out · green = profit / correct · red = mistake / loss · amber = please check · blue = your next step · purple = people's shares */
+.wst[data-t="orders"]{border-top:5px solid var(--teal)}.wst[data-t="orders"] h3{color:var(--teal)}
+.wst[data-t="fees"],.wst[data-t="costs"]{border-top:5px solid var(--slate)}.wst[data-t="fees"] h3,.wst[data-t="costs"] h3{color:var(--slate)}
+.wst[data-t="shops"]{border-top:5px solid var(--line)}
+.wst.wide{border-top:5px solid var(--ok)}.wst.wide h3{color:var(--ok)}
+.wst[data-t="checks"].ok{background:var(--ok-soft)}.wst[data-t="checks"].warn{background:var(--warn-soft)}.wst[data-t="checks"].bad{background:var(--bad-soft)}
+.wst[data-t="checks"].ok h3{color:var(--ok)}.wst[data-t="checks"].warn h3{color:var(--warn)}.wst[data-t="checks"].bad h3{color:var(--bad)}
+.wssplit th:nth-child(5),.wssplit td:nth-child(5) b{color:var(--purple)}
+.wsnext{background:var(--accent-soft);border:1.5px solid var(--accent);color:var(--ink)}
+.wskey{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px;margin:4px 0 12px;color:var(--muted)}.wskey span{display:inline-flex;align-items:center;gap:6px}.wskey i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.wsguide{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:0 0 12px}.wsguide div{border-radius:12px;padding:10px 12px;background:var(--panel);border:1.5px solid var(--line);font-weight:700;font-size:14.5px;display:flex;gap:8px;align-items:center}.wsguide div i{font-style:normal;width:26px;height:26px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--soft);font-size:13px}
+.wsguide .done{border-color:var(--ok);background:var(--ok-soft)}.wsguide .done i{background:var(--ok);color:#fff}.wsguide .now{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 3px var(--accent-soft)}.wsguide .now i{background:var(--accent);color:#fff}
+.wsdo{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--accent-soft);border:2px solid var(--accent);border-radius:14px;padding:14px 16px;margin:0 0 14px}.wsdo b{font-size:18px}.wsdo .note{color:var(--ink)}
+.wsglass{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px;margin:12px 0}@media(max-width:800px){.wsglass{grid-template-columns:1fr}.wsguide{grid-template-columns:1fr 1fr}.wsguide div:last-child{grid-column:span 2}}
+.wsglass>div{border:1.5px solid var(--line);border-radius:14px;padding:14px 16px;background:var(--panel)}.wsglass h3{margin:0 0 10px;font-size:17px}
+.wf{width:100%;border-collapse:collapse;font-size:15.5px}.wf td{padding:7px 6px;border-bottom:1px solid var(--line)}.wf td.r{text-align:right;font-weight:700;white-space:nowrap}.wf td.p{text-align:right;color:var(--muted);font-size:13px;width:52px}
+.wf .bar{height:8px;border-radius:5px;margin-top:4px}.wf tr.in td:first-child{border-left:5px solid var(--teal);padding-left:10px}.wf tr.in .bar{background:var(--teal)}
+.wf tr.out td:first-child{border-left:5px solid var(--slate);padding-left:10px}.wf tr.out .bar{background:var(--slate)}.wf tr.out td.r{color:var(--slate)}
+.wf tr.res td{background:var(--ok-soft);font-weight:800;font-size:17px}.wf tr.res td:first-child{border-left:5px solid var(--ok);padding-left:10px}.wf tr.res td.r{color:var(--ok)}.wf tr.res.neg td{background:var(--bad-soft)}.wf tr.res.neg td.r{color:var(--bad)}.wf tr.res.neg td:first-child{border-left-color:var(--bad)}
+.wf tr.ppl td:first-child{border-left:5px solid var(--purple);padding-left:10px}.wf tr.ppl td.r{color:var(--purple)}.wf tr.left td{font-weight:800}
+.proof{list-style:none;margin:0;padding:0}.proof li{display:flex;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:15px}.proof li:last-child{border-bottom:0}.proof i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:13px}
+.proof .y i{background:var(--ok);color:#fff}.proof .n i{background:var(--warn);color:#fff}.proof .x i{background:var(--bad);color:#fff}.proof small{display:block;color:var(--muted);font-size:13px}
+.meter{height:12px;border-radius:7px;background:var(--soft);overflow:hidden;margin:4px 0 10px}.meter i{display:block;height:100%;background:var(--ok)}.meter.mid i{background:var(--warn)}
+html.phone body{font-size:15.5px}html.phone h1{font-size:24px}
+@media(max-width:600px){.wsguide{grid-template-columns:1fr!important}.wsguide div:not(.now){display:none}.wsguide div.now::after{content:attr(data-of);margin-left:auto;font-size:12.5px;color:var(--muted);font-weight:600}}
+`; document.head.appendChild(st); })();
+function wsWater(key) {
+  const [id, m] = key.split('|'), a = acctById(id), A = getAudit(id, m); if (!a || !A || !A.sums) return null;
+  const L = [];
+  if (A.sheet) { L.push(['in', 'Sales (buyers paid)', A.sums.gross], ['out', `${A.platform} fees`, A.sums.fees], ['out', 'Cost of goods (source price)', -A.cogs]); if (A.vatDue) L.push(['out', 'VAT for HMRC', -A.vatDue]); }
+  else { const c = monthCols(A); L.push(['in', 'Sales (buyers paid)', c.gross], ['out', 'eBay fees, refunds and postage', c.net - c.gross], ['out', 'Cost of goods', -Math.abs(c.cogs + c.aeRef)]); const other = A.profit - (c.net - Math.abs(c.cogs + c.aeRef)); if (Math.abs(other) > 0) L.push(['out', 'Other (VAT, money paid outside eBay, returns)', other]); }
+  const sp = splitCalc(a, A.profit, K.locks[key] || null, m);
+  return { L, profit: A.profit, gross: L[0][2] || 0, shares: (a.split || []).map((r, i) => [((r.role || 'Share') + ' ' + (r.who || []).join(', ')).trim(), (sp.rows[i] || {}).amt || 0]), left: sp.left, A, a };
+}
+function wsProof(key) {
+  const [id, m] = key.split('|'), A = getAudit(id, m), P = []; if (!A || !A.sums) return P;
+  const add = (ok, t, why) => P.push({ s: ok === true ? 'y' : ok === false ? 'x' : 'n', t, why });
+  if (A.sheet) {
+    const C = A.C || {}, rows = A.orders.length, sold = A.orders.filter(o => !o.dup && o.gross > 0);
+    add(true, `All ${rows} rows read and added up again by the tool`, '');
+    add(!(C.maths || []).length && !(C.costMaths || []).length && !(C.dup || []).length, 'Every row adds up (no wrong sums, no order twice)', (C.maths || []).length + (C.costMaths || []).length + (C.dup || []).length ? 'See Checks for the rows' : '');
+    add(!A.checks.some(c => /total at the top/.test(c.t)), "The sheet's own totals agree with its rows", '');
+    add(!(C.noCost || []).length, 'Every sold order has a cost', (C.noCost || []).length ? `${C.noCost.length} without a source price` : '');
+    const so = sold.filter(o => o.srcOrder && !/pending/i.test(o.srcOrder)).length; add(so === sold.length ? true : null, `Cost backed by a supplier order number: ${so} of ${sold.length}`, so < sold.length ? 'Ask for the missing supplier order numbers' : '');
+    add(null, 'Money received checked against the marketplace payout report', `Bring the ${A.platform} payout / settlement report to prove the money came in`);
+  } else {
+    const sold = (A.orders || []).filter(o => o.qty > 0 && o.date), noC = sold.filter(o => o.cost == null && !(o.rpct >= 99));
+    add(A.netFail === 0, `eBay report: every one of ${A.blocks || 'the'} order lines adds up`, A.netFail ? `${A.netFail} lines do not add up` : '');
+    add(A.orMatch ? A.orMatch.pct === 100 : null, 'eBay Orders report matches the money report', A.orMatch ? (A.orMatch.pct === 100 ? '' : `${A.orMatch.pct}% matched`) : 'Bring the eBay Orders report');
+    add(!noC.length, 'Every sold order has a cost', noC.length ? `${noC.length} orders without cost` : '');
+    const ae = sold.filter(o => o.costSrc === 'AliExpress export').length; add(sold.length && ae === sold.length ? true : null, `Cost proven by the AliExpress export: ${ae} of ${sold.length}`, ae < sold.length ? 'Bring the AliExpress orders export' : '');
+    add(A.payMatch ? A.payMatch.found === A.payMatch.total : null, 'Payouts found in the bank / Wise statement', A.payMatch ? `${A.payMatch.found} of ${A.payMatch.total}` : 'Bring the bank or Wise statement');
+  }
+  return P;
+}
+function wsGlass(key) {
+  let W = null, P = []; try { W = wsWater(key); P = wsProof(key); } catch (e) { logErr(e, 'glass'); } if (!W) return '';
+  const g = Math.max(1, Math.abs(W.gross)), pc = v => Math.round(100 * Math.abs(v) / g) + '%', bar = v => `<div class="bar" style="width:${Math.min(100, Math.round(100 * Math.abs(v) / g))}%"></div>`;
+  const rows = W.L.map(([k, t, v]) => `<tr class="${k}"><td>${esc(t)}${bar(v)}</td><td class="r">${wsN(v)}</td><td class="p">${pc(v)}</td></tr>`).join('') +
+    `<tr class="res ${W.profit < 0 ? 'neg' : ''}"><td>= Profit</td><td class="r">${wsN(W.profit)}</td><td class="p">${pc(W.profit)}</td></tr>` +
+    W.shares.map(([t, v]) => `<tr class="ppl"><td>− ${esc(t)}</td><td class="r">${wsN(-v)}</td><td class="p"></td></tr>`).join('') +
+    (W.shares.length ? `<tr class="left"><td>= Left for the business</td><td class="r">${wsN(W.left)}</td><td class="p"></td></tr>` : '');
+  const yes = P.filter(p => p.s === 'y').length, sc = P.length ? Math.round(100 * yes / P.length) : 0;
+  return `<div class="wsglass"><div><h3>How the profit was worked out</h3><table class="wf">${rows}</table></div>
+  <div><h3>How sure is this audit</h3><div class="row between"><b>${yes} of ${P.length} proven</b><span class="note">${sc === 100 ? 'Fully proven' : 'Bring the missing proof below'}</span></div><div class="meter ${sc < 100 ? 'mid' : ''}"><i style="width:${sc}%"></i></div>
+  <ul class="proof">${P.map(p => `<li class="${p.s}"><i>${p.s === 'y' ? '✓' : p.s === 'x' ? '!' : '…'}</i><div>${esc(p.t)}${p.why ? `<small>${esc(p.why)}</small>` : ''}</div></li>`).join('')}</ul>
+  <p class="note" style="margin:8px 0 0">The sums are checked on 100% of the rows you gave. “Proven” means a second file agrees with the first.</p></div></div>`;
+}
+// the guide on top: where you are and the one thing to do now
+function wsGuide() {
+  const files = wsFiles(), keys = wsKeys(), st = keys.map(k => Object.assign({ k }, wsStat(k))), busy = WS.busy || WS.devBusy;
+  const bad = st.find(s => s.ok && s.bad), open = st.find(s => s.ok && !s.lock), notOk = st.find(s => !s.ok);
+  const step = !files.length ? 0 : busy ? 1 : bad ? 2 : open ? 3 : 4;
+  const names = ['Bring the files', 'Tool reads them', 'Fix the mistakes', 'Approve and lock', 'Share the report'];
+  let doNow = '';
+  if (step === 0) doNow = `<div><b>Start here: bring this month's files.</b><div class="note">Paste Drive links, pick them in Google Drive, or choose files from this device. Everything else is done for you.</div></div>`;
+  else if (step === 1) doNow = `<div><b>Reading your files…</b><div class="note">Watch “What is happening”. You do not need to do anything.</div></div>`;
+  else if (step === 2) { const [id, m] = bad.k.split('|'); doNow = `<div><b>Do this now: ${bad.bad} mistake${bad.bad > 1 ? 's' : ''} in ${esc(acctById(id).name)} · ${esc(MLL(m))}</b><div class="note">Open them, then send the list to whoever keeps that sheet.</div></div><button class="btn pri" data-act="wsGoFix" data-k="${esc(bad.k)}">Show the mistakes</button>`; }
+  else if (step === 3) { const [id, m] = open.k.split('|'); doNow = `<div><b>Do this now: approve ${esc(acctById(id).name)} · ${esc(MLL(m))}</b><div class="note">No mistakes left${open.warn ? `, ${open.warn} point${open.warn > 1 ? 's' : ''} to look at` : ''}. Locking keeps the numbers safe.</div></div><button class="btn pri" data-act="wsGoLock" data-k="${esc(open.k)}">Look and approve</button>`; }
+  else doNow = `<div><b>All done. Share the report.</b><div class="note">Every month here is approved and locked.</div></div>`;
+  if (notOk && step > 1) doNow += `<div class="note" style="flex-basis:100%">${esc(acctById(notOk.k.split('|')[0]).name)} · ${esc(MLL(notOk.k.split('|')[1]))} cannot be audited yet – a file is missing (see its card).</div>`;
+  return `<div class="wsguide">${names.map((n, i) => `<div class="${i < step ? 'done' : i === step ? 'now' : ''}" data-of="Step ${i + 1} of 5"><i>${i < step ? '✓' : i + 1}</i>${n}</div>`).join('')}</div><div class="wsdo">${doNow}</div>
+  <div class="wskey" aria-label="Colour key"><span><i style="background:var(--teal)"></i>Money in</span><span><i style="background:var(--slate)"></i>Money out</span><span><i style="background:var(--ok)"></i>Profit / correct</span><span><i style="background:var(--warn)"></i>Please check</span><span><i style="background:var(--bad)"></i>Mistake / loss</span><span><i style="background:var(--accent)"></i>Your next step</span><span><i style="background:var(--purple)"></i>People's shares</span></div>`;
+}
+Object.assign(ACT, {
+  wsGoFix: el => { const [id, m] = el.dataset.k.split('|'); WS.open[id] = m; render(); setTimeout(() => { const t = document.querySelector(`.wst[data-k="${CSS.escape(el.dataset.k)}"][data-t="checks"]`); if (t) { t.scrollIntoView({ block: 'center' }); ACT.wsTile(t); } }, 50); },
+  wsGoLock: el => { const [id, m] = el.dataset.k.split('|'); WS.open[id] = m; render(); setTimeout(() => { const c = [...document.querySelectorAll('.wsacard')].find(x => x.querySelector(`[data-k="${CSS.escape(el.dataset.k)}"]`)); if (c) c.querySelector('.wsmh').scrollIntoView({ block: 'start' }); }, 50); }
+});
+// put the guide on top and the glass box above the tiles
+{ const _home310 = V.home; V.home = () => _home310().replace('<div class="card wsbring">', wsGuide() + '<div class="card wsbring">'); V.ws = V.home; }
+{ const _card310 = wsAcctCard; wsAcctCard = function (id, keys) { const h = _card310.apply(this, arguments); const ms = keys.map(k => k.split('|')[1]); const m = WS.open[id] && ms.includes(WS.open[id]) ? WS.open[id] : ms[0]; return h.replace(/(<h3 class="wsmh">[\s\S]*?<\/h3>)/, '$1' + wsGlass(id + '|' + m)); }; }
+// shares: suggestions while typing, and a one-tap VA share when the account has a VA
+{ const _sh310 = wsSharesHTML; wsSharesHTML = function (a) { let h = _sh310.apply(this, arguments); h = h.replace(/data-k="role" aria-label="Role"/g, 'data-k="role" aria-label="Role" list="roleSug" placeholder="e.g. VA"');
+  const hasVA = (a.split || []).some(r => /va/i.test(r.role || '')); if (a.va && !hasVA) h += `<button class="btn sm" data-act="wsAddVA" data-a="${esc(a.id)}">+ Share for the VA (${esc(a.va)})</button>`;
+  return h + `<datalist id="roleSug"><option>VA</option><option>Handler</option><option>Partner</option><option>Investor</option><option>Rent</option><option>Owner</option></datalist><p class="note">How: “% of profit” takes from the profit; “% of what is left” takes after the rows above; “fixed £” is the same every month (rent).</p>`; }; }
+ACT.wsAddVA = el => { const a = acctById(el.dataset.a); if (!a) return; (a.split = a.split || []).push({ how: 'pct', role: 'VA', v: 0, who: [a.va] }); changeLog('share', a.name, null, 'VA row added', 'added in Audit'); save('acc'); invalidate(); render(); toast('VA share added. Type the % in the Value box.'); };
+// the report gets the same clear parts
+{ const _rep310 = wsSheetReport; wsSheetReport = function (a, months) { let h = _rep310.apply(this, arguments); if (!h) return h; try { const ms = [...new Set(months)].sort(); const last = ms[ms.length - 1]; const P = wsProof(a.id + '|' + last); if (P.length) h += `<h2>How sure is this audit (${esc(MLL(last))})</h2><table>${P.map(p => `<tr><td style="width:22px">${p.s === 'y' ? '✓' : p.s === 'x' ? '✗' : '…'}</td><td>${esc(p.t)}${p.why ? ` <span class="sm">– ${esc(p.why)}</span>` : ''}</td></tr>`).join('')}</table>`; } catch (e) { } return h; }; }
 </script>
 </body></html>

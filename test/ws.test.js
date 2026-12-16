@@ -59,6 +59,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     out.crumbBack = !!q('[data-act="wsTab"][data-t="links"]');
     await ACT.wsReadSel(); await w(500);
     out.log = WS.log.map(x => x.st + ':' + x.name).slice(0, 20); out.logDone = WS.log.filter(x => x.st === 'done').length; out.liveShown = !!q('#wsLive');
+    { const W = wsWater(wsKeys()[0]); out.ebWater = W && W.L.reduce((x, r) => x + r[2], 0) === W.profit && qa('.wsglass').length > 0; }
     out.cards = qa('.wsacard').length; out.tiles = qa('.wst').length; out.next = (q('.wsnext') || {}).innerText || '';
     out.open = []; for (const t of qa('.wst.click').slice(0, 6)) { ACT.wsTile(t); await w(120); const L = q('#layer'); out.open.push(t.dataset.t + ':' + (L ? L.innerText.length : 0)); closeLayer(); }
     if (!wsKeys().length) { out.dbg = { ids: WS.ids.size, files: FILES.length, res: (S.results||[]).slice(0,4).map(o=>o.name+":"+(o.msgs&&o.msgs[0]&&o.msgs[0].m)), view: q("#view").innerText.slice(0,500) }; return out; }
@@ -72,6 +73,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     if (ob) { const A = getAudit(ob.id, '2026-03'); out.ob = A && A.sheet ? { orders: A.sums.orders, gross: A.sums.gross, fees: A.sums.fees, cogs: A.cogs, profit: A.profit, sheet: A.sheetProfit, dup: A.C.dup.length, maths: A.C.maths.length, loss: A.C.loss.length, noSrc: A.C.noSrc.length, refunded: A.C.refunded.length, checks: A.checks.map(c => c.s + ':' + c.t.slice(0, 160)) } : null;
       WS.open[ob.id] = "2026-03"; render(); await w(150); out.obCard = !!qa('.wsacard').find(c => /OnBuy Test/.test(c.innerText)); out.obTiles = qa('.wst.click[data-k^="' + ob.id + '|"]').length;
       out.obOpen = []; for (const t of qa('.wst.click[data-k^="' + ob.id + '|"]')) { ACT.wsTile(t); await w(100); out.obOpen.push(t.dataset.t + ':' + (q('#layer') ? q('#layer').innerText.length : 0)); closeLayer(); }
+      const W = wsWater(ob.id + '|2026-03'); out.water = W && W.L.reduce((x, r) => x + r[2], 0) === W.profit; out.glass = !!qa('.wsglass .wf tr.res').length && qa('.proof li').length >= 5; out.guide = !!q('.wsguide .now') && !!q('.wsdo'); out.guideFix = !!q('[data-act="wsGoFix"]');
       out.obReport = wsSheetReport(ob, ['2026-03']).length; await ACT.relock({ dataset: { a: ob.id, m: '2026-03' } }); await w(200); out.obLock = !!K.locks[ob.id + '|2026-03'] && K.locks[ob.id + '|2026-03'].profit === 400; }
     { const f = FILES.find(x => x.name === 'OnBuy Test Order Sheet copy.csv'); const ob2 = K.acc.find(x => /onbuy test/i.test(x.name)); const to = K.acc.find(x => x.id !== ob2.id).id; await ACT.wsMoveFile({ dataset: { f: f.id, a: ob2.id }, value: to }); out.moved = f.parts.every(p => p.acct === to) && getAudit(ob2.id, '2026-03').profit === 400; }
     out.afterReload = JSON.parse(localStorage.getItem('ad-ws') || '{}').ids.length;
@@ -83,7 +85,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(r.view === 'home' && r.empty, 'Audit is the main screen and starts empty'); ok(r.focus && r.fbarHidden, 'filters are out of the way on the Audit screen'); ok(r.menuAudit, 'menu has Audit first and Dashboard');
   ok(r.rootRows >= 2 && r.listed >= 3, `Drive browser lists folders and files (${r.rootRows}, ${r.listed})`); ok(r.kept === 2 && r.basket === 2, `picks are kept when moving to another folder (${r.kept})`);
   ok(r.oneLink >= 3, 'one folder link opens the folder with its files ' + r.oneLink); ok(r.linksList && r.crumbBack, 'several links are listed; a file link is ticked at once; way back to Your links'); ok(r.liveShown && r.logDone >= 3, `the screen shows what happens per file (${r.logDone} done)`);
-  ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said');
+  ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said'); ok(r.ebWater, 'eBay: profit worked out step by step adds up');
   ok(r.open.length >= 4 && r.open.every(x => +x.split(':')[1] > 40), 'every tile opens its details ' + r.open.join(' '));
   ok(r.split === 40, 'a share can be changed on the tile'); ok(r.leak === 0, 'a background read does not appear in the audit');
   ok(r.copySame, 'a second copy of the same sheet goes to the same account and is counted once'); ok(r.obAcct === 'OnBuy Test/OnBuy', 'OnBuy order sheet gets its own OnBuy account ' + r.obAcct);
@@ -91,7 +93,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(o.orders === 3 && o.gross === 5500 && o.fees === -600 && o.cogs === 4500 && o.profit === 400, `OnBuy money right: ${JSON.stringify(o).slice(0, 160)}`);
   ok(o.sheet === 500 && o.dup === 1 && o.maths === 1 && o.loss === 1 && o.noSrc === 1 && o.refunded === 1, 'OnBuy checks: twice-written order, wrong profit sum, loss, no supplier order, refund');
   ok((o.checks || []).some(c => /Net Profit total at the top/.test(c)), 'sheet total at the top compared with the rows');
-  ok(r.obCard && r.obTiles >= 5 && r.obOpen.every(x => +x.split(':')[1] > 40), 'OnBuy tiles shown and open ' + (r.obOpen || []).join(' ')); ok(r.obReport > 500, 'OnBuy report builds'); ok(r.obLock, 'an OnBuy month can be approved and locked');
+  ok(r.obCard && r.obTiles >= 5 && r.obOpen.every(x => +x.split(':')[1] > 40), 'OnBuy tiles shown and open ' + (r.obOpen || []).join(' ')); ok(r.obReport > 500, 'OnBuy report builds'); ok(r.water, 'profit worked out step by step adds up to the profit'); ok(r.glass, 'How the profit was worked out and How sure are shown'); ok(r.guide && r.guideFix, 'the guide says what to do now (fix the mistakes)'); ok(r.obLock, 'an OnBuy month can be approved and locked');
   ok(r.afterReload >= 3, 'the audit is kept if the page is opened again'); ok(r.afterNew === 0 && r.logAfterNew === 0, 'Start a new audit clears the page'); ok(r.dash, 'Dashboard still opens'); ok(r.moved, 'a file can be moved to another account');
   ok(!r.errors.length && !errs.length, 'no errors ' + r.errors.concat(errs).join(' | '));
   await b.close(); srv.close(); console.log(fails ? `\n${fails} FAILED` : '\nALL AUDIT-PAGE TESTS PASS'); process.exitCode = fails ? 1 : 0;
