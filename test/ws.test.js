@@ -59,7 +59,8 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     const n0 = WS.ids.size; await intake(new File(['Transaction creation date,Net amount\n'], 'background.csv'), {}); out.leak = WS.ids.size - n0;
     // device: an OnBuy order sheet
     WS.devPick = true; await handleFiles([new File([csv], 'OnBuy Test Order Sheet.csv', { type: 'text/csv' })], {}); await w(300);
-    const ob = K.acc.find(x => /onbuy test/i.test(x.name)); out.obAcct = ob ? ob.name + '/' + ob.Platform : null;
+    WS.devPick = true; await handleFiles([new File([csv + '\n'], 'OnBuy Test Order Sheet copy.csv', { type: 'text/csv' })], {}); await w(300);
+    const ob = K.acc.find(x => /onbuy test/i.test(x.name)); out.obAcct = ob ? ob.name + '/' + ob.Platform : null; out.copySame = ob && FILES.filter(f => /OnBuy Test Order Sheet/.test(f.name)).length === 2 && FILES.filter(f => /OnBuy Test Order Sheet/.test(f.name)).every(f => f.parts.every(p => p.acct === ob.id));
     if (ob) { const A = getAudit(ob.id, '2026-03'); out.ob = A && A.sheet ? { orders: A.sums.orders, gross: A.sums.gross, fees: A.sums.fees, cogs: A.cogs, profit: A.profit, sheet: A.sheetProfit, dup: A.C.dup.length, maths: A.C.maths.length, loss: A.C.loss.length, noSrc: A.C.noSrc.length, refunded: A.C.refunded.length, checks: A.checks.map(c => c.s + ':' + c.t.slice(0, 160)) } : null;
       WS.open[ob.id] = "2026-03"; render(); await w(150); out.obCard = !!qa('.wsacard').find(c => /OnBuy Test/.test(c.innerText)); out.obTiles = qa('.wst.click[data-k^="' + ob.id + '|"]').length;
       out.obOpen = []; for (const t of qa('.wst.click[data-k^="' + ob.id + '|"]')) { ACT.wsTile(t); await w(100); out.obOpen.push(t.dataset.t + ':' + (q('#layer') ? q('#layer').innerText.length : 0)); closeLayer(); }
@@ -76,7 +77,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said');
   ok(r.open.length >= 4 && r.open.every(x => +x.split(':')[1] > 40), 'every tile opens its details ' + r.open.join(' '));
   ok(r.split === 40, 'a share can be changed on the tile'); ok(r.leak === 0, 'a background read does not appear in the audit');
-  ok(r.obAcct === 'OnBuy Test/OnBuy', 'OnBuy order sheet gets its own OnBuy account ' + r.obAcct);
+  ok(r.copySame, 'a second copy of the same sheet goes to the same account and is counted once'); ok(r.obAcct === 'OnBuy Test/OnBuy', 'OnBuy order sheet gets its own OnBuy account ' + r.obAcct);
   const o = r.ob || {};
   ok(o.orders === 3 && o.gross === 5500 && o.fees === -600 && o.cogs === 4500 && o.profit === 400, `OnBuy money right: ${JSON.stringify(o).slice(0, 160)}`);
   ok(o.sheet === 500 && o.dup === 1 && o.maths === 1 && o.loss === 1 && o.noSrc === 1 && o.refunded === 1, 'OnBuy checks: twice-written order, wrong profit sum, loss, no supplier order, refund');

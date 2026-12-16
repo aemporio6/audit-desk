@@ -1127,8 +1127,8 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.9.0';
-const READ_VER = '3.9'; // files read by an older reader are read again when brought in again
+const APPV = '3.9.1';
+const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -1258,8 +1258,8 @@ async function intake(file, hint = {}, path = '') {
   if (dup && FILES.includes(dup) && dup.readVer !== READ_VER && !dup._hist) {
     // read again with the newer readers; keep what you chose by hand
     try { const ing2 = AD.ingest(file.name, buf); const tmp = Object.assign({}, dup, { parts: ing2.parts, hint: Object.assign({}, dup.hint || {}, hint || {}) }); autoMap(tmp); splitByMonth(tmp); place(tmp);
-      const sig = P => P.map(p => [p.kind, p.month || '', p.count || 0, p.sheet || ''].join(':')).join('|'); const locked = dup.parts.some(p => K.locks[p.acct + '|' + p.month]);
-      if (!locked && sig(tmp.parts) !== sig(dup.parts)) { tmp.parts.forEach(p => { const q = dup.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice' && x.kind === p.kind); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } }); dup.parts = tmp.parts; dup.reread = new Date().toISOString(); log(`Read again with the newer reader: ${file.name}`); }
+      const sig = P => P.map(p => [p.kind, p.month || '', p.count || 0, p.sheet || '', p.acct || ''].join(':')).join('|'); const locked = dup.parts.some(p => K.locks[p.acct + '|' + p.month]);
+      if (!locked && sig(tmp.parts) !== sig(dup.parts)) { tmp.parts.forEach(p => { const q = dup.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice' && x.kind === p.kind && (x.userSet || !p.shop)); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } }); dup.parts = tmp.parts; dup.reread = new Date().toISOString(); log(`Read again with the newer reader: ${file.name}`); }
       dup.readVer = READ_VER; await DB.put('files', dup.id, dup).catch(() => { }); replaceWaiting(); return { rec: dup, msgs: describe(dup) }; } catch (e) { logErr(e, 'reread ' + file.name); }
   }
   if (dup) return { rec: dup, dup: true, msgs: [{ t: 'grey', m: `“${file.name}” is already in the tool (same file). Counted once.` }] };
@@ -1510,7 +1510,9 @@ function getAudit(acctId, month) {
       A.txnFile = txn._file.name; A.ordFile = ord ? ord._file.name : null; A.kind = 'ebay'; A.nTxnFiles = txn.nFiles || 1; A.nOrdFiles = ord ? ord.nFiles || 1 : 0;
       res = A;
     } else if (activeParts('mkt_orders').some(p => p.acct === acctId && p.month === month)) {
-      const P2 = activeParts('mkt_orders').filter(p => p.acct === acctId && p.month === month);
+      // the same tab can come in twice (a copy of the workbook, an older download): keep one copy of each tab
+      const P2 = [], all2 = activeParts('mkt_orders').filter(p => p.acct === acctId && p.month === month).sort((x, y) => (y.count || 0) - (x.count || 0) || String(y._file.added || '').localeCompare(String(x._file.added || '')));
+      const IDS = new Map(); all2.forEach(p => { const ids = new Set((p.rows || []).map(r => r.order)); IDS.set(p, ids); const same = ids.size && P2.find(q => q._file !== p._file && [...ids].filter(o => IDS.get(q).has(o)).length >= ids.size * 0.8); if (!same) P2.push(p); });
       res = AD.auditSheet(P2, month); res.platform = P2[0].platform || (a && a.Platform) || 'Marketplace'; res.month = month; res.files = [...new Set(P2.map(p => p._file.name))]; res.tabs = P2.map(p => p.sheet);
     } else if (market.length) {
       const rows = market.flatMap(p => p.rows); res = AD.auditMarket(rows, { costs: costsFor(acctId, month) }); res.platform = market[0].platform; res.month = month; res.rows = rows; res.files = market.map(p => p._file.name);
@@ -2633,7 +2635,7 @@ async function driveSync(manual) {
         const file = new File([bytes], name, { type: (ex && ex[0]) || f.mimeType || 'application/octet-stream' });
         const res = await intake(file, old ? old.hint || {} : (f._root && f._root.acct ? { acct: f._root.acct } : {}), f.path);
         if (f._wide && res.rec && !res.dup && res.rec.parts.every(p => ['unknown', 'stock_cost', 'market_sales', 'other_pic'].includes(p.kind) || p.notNeeded)) { const i = FILES.indexOf(res.rec); if (i > -1) FILES.splice(i, 1); await DB.del('files', res.rec.id).catch(() => { }); seen[f.id] = f.modifiedTime; DRV.skipped = (DRV.skipped || 0) + 1; continue; }
-        if (res.rec) { res.rec.driveId = f.id; res.rec.driveUrl = f.viewUrl || ''; res.rec.driveParent = f.parentId || f._parent || ''; if (old) res.rec.parts.forEach(p => { const q = old.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice'); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } const qm = old.parts.find(x => x.sheet === p.sheet && x.month && (x.kind === 'screenshot' || x.kind === 'pdf')); if (qm && (p.kind === 'screenshot' || p.kind === 'pdf')) p.month = qm.month; }); await DB.put('files', res.rec.id, res.rec); }
+        if (res.rec) { res.rec.driveId = f.id; res.rec.driveUrl = f.viewUrl || ''; res.rec.driveParent = f.parentId || f._parent || ''; if (old) res.rec.parts.forEach(p => { const q = old.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice' && x.kind === p.kind && (x.userSet || !p.shop)); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } const qm = old.parts.find(x => x.sheet === p.sheet && x.month && (x.kind === 'screenshot' || x.kind === 'pdf')); if (qm && (p.kind === 'screenshot' || p.kind === 'pdf')) p.month = qm.month; }); await DB.put('files', res.rec.id, res.rec); }
         out.push({ name, msgs: res.msgs, rec: res.rec }); newOnes++; if (f._root) { f._root.lastNew = new Date().toISOString(); f._root.newTotal = (f._root.newTotal || 0) + 1; }
         seen[f.id] = f.modifiedTime;
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
@@ -5516,7 +5518,9 @@ function wsLiveUpdate() { const el = document.getElementById('wsLive'); if (el) 
 // keys of this audit: account|month for the files brought here
 wsKeys = function () { const k = new Set(); wsFiles().forEach(f => f.parts.forEach(p => { if (p.acct && p.acct !== '*' && p.month && !p.ignored && p.kind !== 'unknown' && !p.notNeeded && acctById(p.acct)) k.add(p.acct + '|' + p.month); })); return [...k].sort((x, y) => x.split('|')[1] < y.split('|')[1] ? 1 : -1); };
 wsRead = async function (text) {
-  WS.on = true; WS.busy = true; WS.collect = true; DRV.ws = true; const n = linksIn(text).length;
+  WS.on = true; WS.busy = true; WS.collect = true; const n = linksIn(text).length;
+  if (DRV.busy) { wsLog('Google Drive', 'run', 'Waiting for the automatic Drive check to finish…'); render(); for (let i = 0; i < 240 && DRV.busy; i++) await new Promise(r => setTimeout(r, 1000)); const e = WS.log.find(x => x.name === 'Google Drive'); if (e) { e.st = 'done'; e.msg = 'Ready.'; } }
+  DRV.ws = true;
   if (typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) { WS.pendUntil = Date.now() + 15 * 60e3; wsLog('Google Drive', 'bad', 'Sign in with Google first (window opens now). Your links are kept and read right after.'); }
   else wsLog(n > 1 ? `${n} links` : 'Your link', 'run', 'Opening Google Drive…');
   render(); const tm = setInterval(wsLiveUpdate, 600);
