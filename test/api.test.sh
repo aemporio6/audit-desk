@@ -5,7 +5,7 @@ cat > "$T/config.php" <<PHP
 <?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
   'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : (\$t === 'va' ? ['email' => 'va@example.com', 'aud' => 'cid'] : (\$t === 'partner' ? ['email' => 'p@example.com', 'aud' => 'cid'] : null))); },
   'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count((array)(\$b['data'] ?? []))], 'error' => '']; },
-  'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups', 'night_cmd' => 'true'];
+  'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups', ];
 PHP
 AD_CONFIG="$T/config.php" php api/index.php install >/dev/null || { echo "FAIL install"; exit 1; }
 AD_CONFIG="$T/config.php" php -S 127.0.0.1:8907 -t api api/index.php >/dev/null 2>&1 & PID=$!; sleep 0.7
@@ -103,7 +103,7 @@ ok "night: ledger proven in the night run" "$(c -H 'Authorization: Bearer good' 
 ok "night: the pass is thrown away after the run" "$(c -H "X-Api-Key: $NK" ${B}night/job)" '"token":null'
 ok "night: run by hand needs a Drive pass first" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}night/run)" 'no_pass'
 c -X POST -H "X-Api-Key: $H" -d '{"access_token":"good"}' ${B}night/token >/dev/null
-ok "night: owner can start it by hand" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}night/run)" 'night audit started'
+ok "night: owner can start it by hand" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}night/run)" 'starts on the server within 15 minutes'
 ok "night: a key cannot start it" "$(c -X POST -H "X-Api-Key: $H" -d '{}' ${B}night/run)" 'owner_only'
 ok "night: the helper (a key) can read the result for the morning email" "$(c -H "X-Api-Key: $H" ${B}night)" '"files":3'
 ok "night: no Drive pass in backups" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now >/dev/null; gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c night_token || true)" '^0'

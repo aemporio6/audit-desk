@@ -4,6 +4,7 @@
 // so the night numbers are the tool's numbers. It only READS Google Drive (every write is refused here) and
 // it never saves into the tool's data – it sends a short result to the Audit Desk server, which the morning email uses.
 //
+//   node night.js --when-pass           → cron every 15 minutes: runs only when the helper has given a Drive pass
 //   node night.js                       → real run (settings in ~/audit_desk/night.json: { "api": "...", "key": "adk_..." })
 //   node night.js --fake-drive DIR --state FILE.json --out FILE.json   → test run with local files (no network)
 'use strict';
@@ -42,6 +43,8 @@ async function run() {
   let job;
   if (LOCAL) job = { state: STATE ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {}, token: 'fake', email: 'aemporio6@gmail.com' };
   else job = await api(S, '/night/job');
+  // run by the server's 15-minute job: no fresh Drive pass = nothing to do (quietly)
+  if (!job.token && process.argv.includes('--when-pass')) { return { ok: false, quiet: true }; }
   if (!job.token) { const r = { ok: false, at: new Date().toISOString(), why: 'No Google Drive pass from the helper tonight (it gives one at 01:00 Pakistan time).' }; if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(r) }); log(r.why); return r; }
   if (job.encrypted) { const r = { ok: false, at: new Date().toISOString(), why: 'The data is locked with a passphrase, so the server cannot read it.' }; if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(r) }); return r; }
 
@@ -73,11 +76,11 @@ async function run() {
   for (let i = 0; i < 300 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
   await new Promise(r => setTimeout(r, 800));
   if (!ready()) throw new Error('the tool did not start: ' + errors.slice(0, 3).join(' | '));
-  const R = await w.eval(`(async (state, fake) => {
+  const R = await w.eval(`(async (state, fake, token) => {
     const inner = v => v && typeof v === 'object' && !Array.isArray(v) && 'data' in v && Object.keys(v).length <= 4 ? v.data : v;
     Object.keys(state || {}).forEach(k => { if (k in K) K[k] = inner(state[k]); });
     if (!K.acc) K.acc = []; K.prefs = K.prefs || {}; K.prefs.viewAs = 'Owner';
-    GW.token = 'night'; GW.exp = Date.now() + 3600e3; GW.email = 'aemporio6@gmail.com';
+    GW.token = token; GW.exp = Date.now() + 3600e3; GW.email = 'aemporio6@gmail.com';
     if (fake) K.prefs.driveRoots = [{ id: 'FAKEROOT', name: 'Golden' }];
     // read only: the tool may list and download, never create, move or change
     const base = fake ? window.__fake : GDRIVE;
@@ -94,10 +97,11 @@ async function run() {
     let F = []; try { F = fraudChecks().map(f => ({ s: f.s, t: f.t, id: f.id, where: f.list.map(x => x.acct + ' ' + x.month).slice(0, 4), money: f.money || 0 })); } catch (e) { }
     const parts = activeParts(), unplaced = parts.filter(p => p.waiting || (!p.acct && ['ebay_txn', 'ebay_orders', 'mkt_orders', 'market_sales', 'va_sheet'].includes(p.kind))).length;
     return { fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
-  })`)(job.state, !!FAKE);
+  })`)(job.state, !!FAKE, job.token);
   const latest = {}; R.rows.forEach(r => { const a = r.k.split('|')[0]; if (!latest[a] || latest[a].month < r.month) latest[a] = r; });
   const res = Object.assign({ ok: true, at: new Date().toISOString(), seconds: Math.round((Date.now() - T0) / 1000), app: w.eval('APPV'), accounts: Object.keys(latest).length,
     mistakes: R.rows.reduce((t, r) => t + r.bad, 0), latest: Object.values(latest).sort((x, y) => x.acct.localeCompare(y.acct)), ledgerAllOk: R.rows.every(r => r.ledgerOk !== false) }, R, { pageErrors: errors.slice(0, 10) });
+  const driveErr = (R.toolErrors || []).find(e => /^drive (sync|file)/.test(e)); if (!R.files && driveErr) { res.ok = false; res.why = 'Google Drive could not be read: ' + driveErr.replace(/^drive sync: (Error: )?/, ''); }
   if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(res) });
   if (OUT) fs.writeFileSync(OUT, JSON.stringify(res, null, 1));
   log(`night audit: ${res.files} files, ${res.rows.length} account-months, ${res.mistakes} mistakes, ${res.checks.length} cross-account points, ${res.seconds}s`);

@@ -347,12 +347,11 @@ function ad_route(): void {
     ad_out(200, ['ok' => true]);
   }
   if ($path === '/night/run' && $method === 'POST') {
-    $who = ad_caller(); ad_need_owner($who); $home = dirname(__DIR__, 4);
-    $cmd = ad_config()['night_cmd'] ?? ('/opt/alt/alt-nodejs22/root/usr/bin/node ' . escapeshellarg($home . '/audit_desk/repo/server/night/night.js') . ' >> ' . escapeshellarg($home . '/audit_desk/night.log') . ' 2>&1');
-    if (!function_exists('exec') || in_array('exec', array_map('trim', explode(',', (string)ini_get('disable_functions'))), true)) ad_fail(501, 'no_exec', 'This server cannot start the night audit by hand; it runs by itself at night.');
+    $who = ad_caller(); ad_need_owner($who);
     $tk = json_decode((string)ad_setting('night_token'), true); if (!$tk || $tk['exp'] <= time() + 60) ad_fail(409, 'no_pass', 'No Google Drive pass yet – the helper gives one first.');
-    exec('nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 &'); ad_log($who['who'], 'night_run', ['by_hand' => true]);
-    ad_out(200, ['ok' => true, 'message' => 'The night audit started on the server. It takes a few minutes.']);
+    ad_log($who['who'], 'night_run', ['by_hand' => true]);
+    // the server's job looks every 15 minutes: a fresh Drive pass means "audit now"
+    ad_out(200, ['ok' => true, 'message' => 'The night audit starts on the server within 15 minutes. It takes a few minutes; then press “Show last night”.']);
   }
   if ($path === '/night' && $method === 'GET') {
     $who = ad_caller(); if (!$who['owner'] && empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.');
