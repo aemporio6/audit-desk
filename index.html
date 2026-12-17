@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.18.1';
+const APPV = '3.18.2';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6382,5 +6382,14 @@ function nightCard() {
 ACT.nightLoad = () => srvDo(async () => { SRV.night = (await srvFetch('/night')).night; });
 ACT.nightRun = () => srvDo(async () => { const p = await helperCall('/night-pass', {}); if (!p || !p.ok) throw new Error('The helper could not give the Google Drive pass (link the helper to the server in Settings).'); const r = await srvFetch('/night/run', { method: 'POST', body: '{}' }); toast(r.message || 'Started.'); setTimeout(() => ACT.nightLoad(), 240000); });
 { const _vset318 = V.settings; V.settings = () => { const h = _vset318(); const i = h.indexOf('<div class="card" id="morningCard"'); return i > 0 ? h.slice(0, i) + nightCard() + h.slice(i) : h + nightCard(); }; }
+// the night audit also needs the Drive files you picked one by one (not inside a watched folder) and the accounts you chose by hand:
+// the tool keeps a short list of them in its data (ids, names and choices only – no file contents)
+function nightFilesList() {
+  return FILES.filter(f => f.driveId && !f._hist && f.type !== 'image' && f.type !== 'pdf').map(f => ({ id: f.driveId, name: f.name, path: f.path || '', hint: f.hint || {},
+    pick: f.parts.filter(p => p.placedBy === 'your choice' && p.acct).map(p => ({ sheet: p.sheet || '', kind: p.kind, acct: p.acct, month: p.month || '' })) })).sort((a, b) => a.id.localeCompare(b.id));
+}
+function nightFilesKeep() { try { if (typeof AD_NIGHT !== 'undefined' && AD_NIGHT) return; const L = nightFilesList(); if (!L.length) return; const j = JSON.stringify(L); if (j === JSON.stringify(K.prefs.nightFiles || [])) return; if (j.length > 150000) return; K.prefs.nightFiles = L; save('prefs'); } catch (e) { } }
+setInterval(nightFilesKeep, 10 * 60e3); setTimeout(nightFilesKeep, 60e3);
+{ const _ds3182 = driveSync; driveSync = async function () { const r = await _ds3182.apply(this, arguments); try { if (!(typeof AD_NIGHT !== 'undefined' && AD_NIGHT)) nightFilesKeep(); } catch (e) { } return r; }; }
 </script>
 </body></html>

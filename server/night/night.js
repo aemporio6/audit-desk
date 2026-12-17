@@ -28,7 +28,8 @@ async function api(S, p, opt = {}) {
 
 // a local folder that looks like Google Drive to the tool (tests)
 function fakeDrive(dir) {
-  const list = fs.readdirSync(dir).filter(n => !/^expected/i.test(n) && fs.statSync(path.join(dir, n)).isFile());
+  const hide = (process.env.AD_FAKE_HIDE || '').split('|').filter(Boolean); // tests: files not in the folder, only in the tool's list
+  const list = fs.readdirSync(dir).filter(n => !/^expected/i.test(n) && !hide.includes(n) && fs.statSync(path.join(dir, n)).isFile());
   const meta = n => ({ id: 'F_' + Buffer.from(n).toString('hex'), title: n, mimeType: /\.csv$/i.test(n) ? 'text/csv' : /\.xlsx?$/i.test(n) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : /\.(jpe?g|png)$/i.test(n) ? 'image/jpeg' : 'application/octet-stream', modifiedTime: '2026-01-01T00:00:00Z' });
   return { async callTool(_, tool, i) {
     if (tool === 'get_file_metadata') return { structuredContent: i.fileId === 'FAKEROOT' ? { id: 'FAKEROOT', title: 'Golden', mimeType: 'application/vnd.google-apps.folder' } : meta(Buffer.from(i.fileId.slice(2), 'hex').toString()) };
@@ -88,6 +89,19 @@ async function run() {
     archiveOld = async () => 0; driveArchive = async () => ''; syncPush = () => { }; srvMirror = async () => { }; helperCall = async () => null;
     invalidate();
     await driveSync(true);
+    // files picked one by one (not in a watched folder), from the tool's list
+    let extra = 0, extraErr = 0; const have = new Set(FILES.map(f => f.driveId).filter(Boolean));
+    for (const it of (K.prefs.nightFiles || [])) { if (have.has(it.id)) continue;
+      try { const meta = pay(await DRV.mcp.callTool(GD, 'get_file_metadata', { fileId: it.id, excludeContentSnippets: true })); if (!meta || !meta.id) { extraErr++; continue; }
+        if (/^image[/]|[/]pdf$/.test(meta.mimeType || '')) { window.__skipped = (window.__skipped || 0) + 1; continue; }
+        const ex = GEXPORT[meta.mimeType]; if (meta.mimeType && meta.mimeType.startsWith('application/vnd.google-apps.') && !ex) continue;
+        const r = await DRV.mcp.callTool(GD, 'download_file_content', ex ? { fileId: it.id, exportMimeType: ex[0] } : { fileId: it.id }); const b64 = findB64(pay(r)) || findB64(r); if (!b64) { extraErr++; continue; }
+        const res = await intake(new File([b64ToBytes(b64)], it.name, { type: (ex && ex[0]) || meta.mimeType || '' }), it.hint || {}, it.path || ''); if (res && res.rec) { res.rec.driveId = it.id; extra++; have.add(it.id); }
+      } catch (e) { extraErr++; logErr(e, 'drive file ' + it.name); } }
+    // the accounts and months you chose by hand
+    const byId = new Map((K.prefs.nightFiles || []).map(x => [x.id, x])); let picks = 0;
+    FILES.forEach(f => { const it = byId.get(f.driveId); if (!it || !it.pick || !it.pick.length) return; f.parts.forEach(p => { const c = it.pick.find(q => q.sheet === (p.sheet || '') && q.kind === p.kind && (!q.month || !p.month || q.month === p.month)) || it.pick.find(q => q.sheet === (p.sheet || '') && q.kind === p.kind); if (c && p.acct !== c.acct) { p.acct = c.acct; if (c.month) p.month = c.month; p.waiting = false; p.placedBy = 'your choice'; picks++; } }); });
+    window.__extra = { extra, extraErr, picks };
     invalidate();
     const keys = grpKeys(), today = new Date().toISOString().slice(0, 10);
     const rows = keys.map(k => { const [id, m] = k.split('|'), a = acctById(id); let W = null, s = {}, G = null, P = null; try { W = wsWater(k); s = wsStat(k); G = ledger(k); P = proof4(k); } catch (e) { }
@@ -96,7 +110,7 @@ async function run() {
     });
     let F = []; try { F = fraudChecks().map(f => ({ s: f.s, t: f.t, id: f.id, where: f.list.map(x => x.acct + ' ' + x.month).slice(0, 4), money: f.money || 0 })); } catch (e) { }
     const parts = activeParts(), unplaced = parts.filter(p => p.waiting || (!p.acct && ['ebay_txn', 'ebay_orders', 'mkt_orders', 'market_sales', 'va_sheet'].includes(p.kind))).length;
-    return { fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
+    return { fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, picked: window.__extra || null, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
   })`)(job.state, !!FAKE, job.token);
   const latest = {}; R.rows.forEach(r => { const a = r.k.split('|')[0]; if (!latest[a] || latest[a].month < r.month) latest[a] = r; });
   const res = Object.assign({ ok: true, at: new Date().toISOString(), seconds: Math.round((Date.now() - T0) / 1000), app: w.eval('APPV'), accounts: Object.keys(latest).length,
@@ -111,5 +125,8 @@ module.exports = { run };
 if (require.main === module) {
   const stop = setTimeout(() => { console.error('night audit: stopped after the time limit'); process.exit(2); }, LIMIT_MS); stop.unref();
   if (FAKE) globalThis.__fakeDriveDir = FAKE;
+  // one run at a time (the 15-minute job may start while a run is still going)
+  const LOCK = path.join(os.homedir(), 'audit_desk', 'night.running');
+  if (!LOCAL) { try { const st = fs.statSync(LOCK); if (Date.now() - st.mtimeMs < 40 * 60e3) process.exit(0); } catch (e) { } try { fs.writeFileSync(LOCK, String(process.pid)); } catch (e) { } process.on('exit', () => { try { fs.unlinkSync(LOCK); } catch (e) { } }); }
   run().then(() => process.exit(0)).catch(async e => { console.error('night audit failed:', e && e.stack || e); try { if (!LOCAL) await api(settings(), '/night/result', { method: 'POST', body: JSON.stringify({ ok: false, at: new Date().toISOString(), why: String(e && e.message || e).slice(0, 300) }) }); } catch (x) { } process.exit(1); });
 }
