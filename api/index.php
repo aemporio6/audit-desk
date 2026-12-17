@@ -7,7 +7,7 @@
 // Secrets never live here: the database password etc. are in ~/audit_desk/config.php (outside public_html).
 declare(strict_types=1);
 
-const AD_API_VERSION = '1.2.0';
+const AD_API_VERSION = '1.3.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
 const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
@@ -44,6 +44,7 @@ function ad_install(): array {
     "CREATE TABLE IF NOT EXISTS ad_access (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), role VARCHAR(20), ip VARCHAR(64), method VARCHAR(8), route VARCHAR(80), status INT)$eng",
   ];
   foreach ($sql as $q) $db->exec($q);
+  if (ad_is_mysql()) $db->exec('ALTER TABLE ad_settings MODIFY v MEDIUMTEXT'); // the night result can be bigger than 64 KB
   return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
@@ -324,6 +325,39 @@ function ad_route(): void {
     ad_out(200, ['ok' => true, 'kept' => $n]);
   }
   if ($path === '/errors' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'errors' => ad_db()->query('SELECT day, first_at, last_at, n, who, ver, place, msg FROM ad_errors ORDER BY last_at DESC LIMIT 100')->fetchAll()]); }
+  // ---- night audit: the helper hands over a short Google Drive pass, the server's night job (Node) reads Drive and audits, the result is kept here ----
+  if ($path === '/night/token' && $method === 'POST') {
+    $who = ad_caller(); if (empty($who['key']) || strpos($who['who'], 'key:Cloudflare helper') !== 0) ad_fail(403, 'helper_only', 'Only the Cloudflare helper may do this.');
+    $b = ad_body(); $t = (string)($b['access_token'] ?? ''); $email = $t !== '' ? ad_google_email($t) : null;
+    if (!$email || !in_array($email, array_map('strtolower', ad_config()['owners'] ?? []), true)) ad_fail(400, 'bad_token', 'This is not a Google pass of the owner.');
+    ad_setting('night_token', json_encode(['t' => $t, 'exp' => time() + 50 * 60, 'email' => $email])); ad_log($who['who'], 'night_pass_given', ['email' => $email]);
+    ad_out(200, ['ok' => true]);
+  }
+  if ($path === '/night/job' && $method === 'GET') {
+    $who = ad_caller(); if ($who['who'] !== 'key:Night audit (server)' || empty($who['write'])) ad_fail(403, 'night_only', 'Only the night job may do this.');
+    $tk = json_decode((string)ad_setting('night_token'), true); $s = ad_state();
+    ad_out(200, ['ok' => true, 'token' => ($tk && $tk['exp'] > time() + 60) ? $tk['t'] : null, 'email' => $tk['email'] ?? null, 'version' => $s ? (int)$s['version'] : 0, 'encrypted' => $s ? (bool)$s['encrypted'] : false, 'state' => $s && !$s['encrypted'] ? ad_obj($s['data']) : new stdClass()]);
+  }
+  if ($path === '/night/result' && $method === 'POST') {
+    $who = ad_caller(); if ($who['who'] !== 'key:Night audit (server)' || empty($who['write'])) ad_fail(403, 'night_only', 'Only the night job may do this.');
+    ad_body(); $raw = (string)$GLOBALS['ad_raw_body'];
+    if (strlen($raw) > 3 * 1024 * 1024) ad_fail(413, 'too_big', 'The night result is too big.');
+    ad_setting('night_last', $raw); ad_setting('night_token', null); $b = ad_body();
+    ad_log($who['who'], 'night_result', ['ok' => !empty($b['ok']), 'files' => $b['files'] ?? null, 'mistakes' => $b['mistakes'] ?? null, 'why' => $b['why'] ?? null]);
+    ad_out(200, ['ok' => true]);
+  }
+  if ($path === '/night/run' && $method === 'POST') {
+    $who = ad_caller(); ad_need_owner($who); $home = dirname(__DIR__, 4);
+    $cmd = ad_config()['night_cmd'] ?? ('/opt/alt/alt-nodejs22/root/usr/bin/node ' . escapeshellarg($home . '/audit_desk/repo/server/night/night.js') . ' >> ' . escapeshellarg($home . '/audit_desk/night.log') . ' 2>&1');
+    if (!function_exists('exec') || in_array('exec', array_map('trim', explode(',', (string)ini_get('disable_functions'))), true)) ad_fail(501, 'no_exec', 'This server cannot start the night audit by hand; it runs by itself at night.');
+    $tk = json_decode((string)ad_setting('night_token'), true); if (!$tk || $tk['exp'] <= time() + 60) ad_fail(409, 'no_pass', 'No Google Drive pass yet – the helper gives one first.');
+    exec('nohup sh -c ' . escapeshellarg($cmd) . ' > /dev/null 2>&1 &'); ad_log($who['who'], 'night_run', ['by_hand' => true]);
+    ad_out(200, ['ok' => true, 'message' => 'The night audit started on the server. It takes a few minutes.']);
+  }
+  if ($path === '/night' && $method === 'GET') {
+    $who = ad_caller(); if (!$who['owner'] && empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.');
+    $r = ad_setting('night_last'); ad_out(200, ['ok' => true, 'night' => $r ? json_decode($r) : null]);
+  }
   // ---- API keys (connections) ----
   if ($path === '/keys' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'keys' => ad_db()->query('SELECT id, name, key_tail, can_write, active, created_at, created_by, last_used FROM ad_api_keys ORDER BY id DESC')->fetchAll()]); }
   if ($path === '/keys' && $method === 'POST') {
@@ -412,7 +446,17 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
   if (($argv[1] ?? '') === 'install') { echo json_encode(ad_install()), "\n"; exit(0); }
   // php index.php backup   → today's backup + clean-up (+ check of the newest backup on the 1st of the month)
   if (($argv[1] ?? '') === 'backup') { $r = ad_backup_make('night job', $argv[2] ?? null); if (gmdate('d') === '01') $r['drill'] = ad_backup_drill(); echo json_encode($r, AD_J), "\n"; exit(0); }
-  fwrite(STDERR, "usage: php index.php install\n"); exit(1);
+  // php index.php nightkey [https://audit.moreorderz.com/api]  → makes the night job's own key and writes ~/audit_desk/night.json (0600)
+  if (($argv[1] ?? '') === 'nightkey') {
+    $f = dirname(getenv('AD_CONFIG') ?: dirname(__DIR__, 4) . '/audit_desk/config.php') . '/night.json';
+    if (is_file($f) && ($argv[3] ?? '') !== 'force') { echo "night.json is already there\n"; exit(0); }
+    ad_db()->prepare("UPDATE ad_api_keys SET active = 0 WHERE name = 'Night audit (server)'")->execute();
+    $key = 'adk_' . bin2hex(random_bytes(24));
+    ad_db()->prepare('INSERT INTO ad_api_keys (name, key_hash, key_tail, can_write, active, created_at, created_by) VALUES (?,?,?,1,1,?,?)')->execute(['Night audit (server)', hash('sha256', $key), substr($key, -6), ad_now(), 'server set-up']);
+    $old = umask(0077); file_put_contents($f, json_encode(['api' => $argv[2] ?? 'https://audit.moreorderz.com/api', 'key' => $key], AD_J)); umask($old); chmod($f, 0600);
+    ad_log('server set-up', 'key_made', ['name' => 'Night audit (server)', 'tail' => substr($key, -6)]); echo "night key made\n"; exit(0);
+  }
+  fwrite(STDERR, "usage: php index.php install | backup | nightkey\n"); exit(1);
 }
 if (!defined('AD_NO_ROUTE')) {
   try { ad_route(); } catch (Throwable $e) { error_log('audit-desk api: ' . $e->getMessage()); ad_fail(500, 'server', 'Something went wrong on the server. Nothing was changed.'); }

@@ -8,6 +8,7 @@ step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && 
 step "screens and readers" node test/review.test.js
 step "phone app files" node -e "require('vm').createScript(require('fs').readFileSync('sw.js','utf8'));const m=JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'));if(!m.icons.every(i=>require('fs').existsSync(i.src)))throw 1"
 step "Cloudflare helper" node test/helper.test.mjs
+step "Night audit on the server = the tool's numbers" node test/night.test.js
 step "Server API (Hostinger)" test/api.test.sh
 step "Backup keep rule" php test/backup-keep.test.php
 step "Server copy and connections in the tool" node test/server-ui.test.js

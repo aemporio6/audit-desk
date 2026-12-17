@@ -5,7 +5,7 @@ cat > "$T/config.php" <<PHP
 <?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
   'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : (\$t === 'va' ? ['email' => 'va@example.com', 'aud' => 'cid'] : (\$t === 'partner' ? ['email' => 'p@example.com', 'aud' => 'cid'] : null))); },
   'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count((array)(\$b['data'] ?? []))], 'error' => '']; },
-  'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups'];
+  'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups', 'night_cmd' => 'true'];
 PHP
 AD_CONFIG="$T/config.php" php api/index.php install >/dev/null || { echo "FAIL install"; exit 1; }
 AD_CONFIG="$T/config.php" php -S 127.0.0.1:8907 -t api api/index.php >/dev/null 2>&1 & PID=$!; sleep 0.7
@@ -87,6 +87,26 @@ ok "partner cannot see the access log" "$(c -H 'Authorization: Bearer partner' $
 ok "tool errors are kept" "$(c -X POST -H 'Authorization: Bearer good' -d '{"ver":"3.16.0","errors":[{"where":"glass","m":"x is 12"},{"where":"glass","m":"x is 13"}]}' ${B}errors)" '"kept":2'
 ok "same error counted once a day" "$(c -H 'Authorization: Bearer good' ${B}errors)" '"n":2'
 ok "a key cannot read errors" "$(c -H "X-Api-Key: $W" ${B}errors)" 'owner_only'
+H=$(c -X POST -H 'Authorization: Bearer good' -d '{"name":"Cloudflare helper (test)"}' ${B}keys | php -r 'echo json_decode(stream_get_contents(STDIN),true)["key"];')
+ok "night: helper hands over the Drive pass" "$(c -X POST -H "X-Api-Key: $H" -d '{"access_token":"good"}' ${B}night/token)" '"ok":true'
+ok "night: another key may not" "$(c -X POST -H "X-Api-Key: $W" -d '{"access_token":"good"}' ${B}night/token)" 'helper_only'
+ok "night: a pass of another Google account refused" "$(c -X POST -H "X-Api-Key: $H" -d '{"access_token":"other"}' ${B}night/token)" 'bad_token'
+AD_CONFIG="$T/config.php" php api/index.php nightkey http://127.0.0.1:8907 >/dev/null
+ok "night: key file made, only for the owner of the server account" "$(stat -c %a $T/night.json)" '^600$'
+ok "night: other keys cannot take the job" "$(c -H "X-Api-Key: $W" ${B}night/job)" 'night_only'
+NK=$(php -r 'echo json_decode(file_get_contents($argv[1]),true)["key"];' $T/night.json)
+c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":{"data":[],"at":"t"},"locks":{"data":{},"at":"t"}}}' ${B}state >/dev/null
+ok "night: the job gets the data and the pass" "$(c -H "X-Api-Key: $NK" ${B}night/job)" '"token":"good"'
+AD_NIGHT_CONFIG=$T/night.json node server/night/night.js --fake-drive test/golden/data > $T/night.log 2>&1
+ok "night: the tool's own audit ran on the server (golden profits)" "$(c -H 'Authorization: Bearer good' ${B}night)" '"month":"2026-10","sales":24944,"profit":7625'
+ok "night: ledger proven in the night run" "$(c -H 'Authorization: Bearer good' ${B}night)" '"ledgerAllOk":true'
+ok "night: the pass is thrown away after the run" "$(c -H "X-Api-Key: $NK" ${B}night/job)" '"token":null'
+ok "night: run by hand needs a Drive pass first" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}night/run)" 'no_pass'
+c -X POST -H "X-Api-Key: $H" -d '{"access_token":"good"}' ${B}night/token >/dev/null
+ok "night: owner can start it by hand" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}night/run)" 'night audit started'
+ok "night: a key cannot start it" "$(c -X POST -H "X-Api-Key: $H" -d '{}' ${B}night/run)" 'owner_only'
+ok "night: the helper (a key) can read the result for the morning email" "$(c -H "X-Api-Key: $H" ${B}night)" '"files":3'
+ok "night: no Drive pass in backups" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now >/dev/null; gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c night_token || true)" '^0'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }

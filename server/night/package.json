@@ -1,0 +1,10 @@
+{
+  "name": "audit-desk-night",
+  "private": true,
+  "description": "Audit Desk night audit: runs the tool's own Drive check and audit on the server (read only).",
+  "type": "commonjs",
+  "dependencies": {
+    "fake-indexeddb": "6.0.0",
+    "jsdom": "26.1.0"
+  }
+}

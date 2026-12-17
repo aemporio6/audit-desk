@@ -60,6 +60,10 @@ async function mail(env, tok, subject, text) {
 
 // ---------- your own server (audit.moreorderz.com): backups into Drive while the tool is closed, and the morning message ----------
 async function srv(env, path) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return null; const r = await fetch(S.url + '/index.php?r=' + path, { headers: { 'X-Api-Key': S.key } }); if (!r.ok) throw new Error('server ' + r.status); return r; }
+// night audit: hand the server a short Google Drive pass (about 50 minutes); the server's night job reads Drive with it, read only
+async function nightPass(env, tok) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return { ok: false, why: 'server not linked' };
+  const r = await fetch(S.url + '/index.php?r=night/token', { method: 'POST', headers: { 'X-Api-Key': S.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: tok }) });
+  const res = { at: new Date().toISOString(), ok: r.ok, status: r.status }; await env.AD.put('nightPass', JSON.stringify(res)); return res; }
 const BK_FOLDER = 'Audit Desk – Backups';
 async function backupSync(env, tok) {
   const L = ((await (await srv(env, 'backups')).json()).backups) || []; if (!L.length) return { added: 0, removed: 0 };
@@ -84,7 +88,11 @@ async function morning(env, tok) {
   let backups = null; try { backups = (await (await srv(env, 'backups')).json()).backups || []; } catch (e) { }
   let access = null; try { access = await (await srv(env, 'access')).json(); } catch (e) { }
   const day = new Date().toISOString().slice(0, 10), L = [`Good morning. Audit Desk – ${day}`, ''];
-  const board = (st && st.board) || [];
+  let night = null; try { night = (await (await srv(env, 'night')).json()).night; } catch (e) { }
+  const nightFresh = night && night.at && Date.now() - Date.parse(night.at) < 20 * 3600e3;
+  let board = (st && st.board) || [];
+  if (nightFresh && night.ok && Array.isArray(night.latest)) { board = night.latest.map(r => ({ acct: r.acct, month: r.month, profit: r.profit, bad: r.bad, warn: r.warn, lock: r.lock })); }
+  if (night) L.push(nightFresh && night.ok ? `NIGHT AUDIT on the server (${night.at.slice(11, 16)} UTC): ${night.files} files read from Drive, ${(night.rows || []).length} account-months audited, ${night.mistakes} mistakes${(night.checks || []).length ? `, ${night.checks.length} points across accounts` : ''}${night.ledgerAllOk ? ', every number proven by its rows' : ''}.` : `NIGHT AUDIT: did not run last night${night.why ? ' – ' + night.why : ''}.`, '');
   if (board.length) { const bad = board.filter(b => b.bad), warn = board.filter(b => !b.bad && b.warn);
     L.push(bad.length ? `⚠ ${bad.length} account-month${bad.length > 1 ? 's have' : ' has'} mistakes` : '✓ No mistakes found in the latest months', '', 'ACCOUNTS (latest month)');
     board.forEach(b => L.push(`• ${b.acct} · ${b.month}: profit ${gbp(b.profit)} · ${b.lock ? 'locked ✓' : b.bad ? `${b.bad} mistake${b.bad > 1 ? 's' : ''}` : b.warn ? `${b.warn} to check` : 'clean, ready to approve'}`));
@@ -120,6 +128,7 @@ async function hourly(env) {
     await env.AD.put('remind', key);
   }
   // 03:00 Pakistan (22:00 UTC, after the server backup at 21:30 UTC): copy backups into Drive · 08:00 Pakistan (03:00 UTC): morning message
+  if (hr === 20 && await env.AD.get('nightDay') !== key) { try { await nightPass(env, tok); } catch (e) { } await env.AD.put('nightDay', key); }
   if (hr === 22 && await env.AD.get('bkday') !== key) { try { await backupSync(env, tok); } catch (e) { await env.AD.put('bkSync', JSON.stringify({ at: new Date().toISOString(), error: String(e.message || e) })); } await env.AD.put('bkday', key); }
   if (hr === 3 && await env.AD.get('morningDay') !== key && await env.AD.get('morningOff') !== '1') { await morning(env, tok); await env.AD.put('morningDay', key); }
   await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), ok: true, folders: folders.length, fresh: fresh.length }));
@@ -163,6 +172,7 @@ export default {
     // the tool gives the helper a read key for your own server (backups into Drive, morning message)
     if (url.pathname === '/server') { const u = String(b.url || ''); if (!/^https:\/\/audit\.moreorderz\.com\/api$/.test(u) || !/^adk_[0-9a-f]{48}$/.test(String(b.server_key || ''))) return J({ error: 'bad server settings' }, 400, c.h); await env.AD.put('server', JSON.stringify({ url: u, key: b.server_key })); return J({ ok: true }, 200, c.h); }
     if (url.pathname === '/backup-sync') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); try { return J(await backupSync(env, tok), 200, c.h); } catch (e) { return J({ error: String(e.message || e) }, 500, c.h); } }
+    if (url.pathname === '/night-pass') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J(await nightPass(env, tok), 200, c.h); }
     if (url.pathname === '/morning') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J({ ok: await morning(env, tok) }, 200, c.h); }
     if (url.pathname === '/news') { const n = JSON.parse(await env.AD.get('news') || '[]'); if (b.clear) await env.AD.put('news', '[]'); return J({ news: n, lastRun: JSON.parse(await env.AD.get('lastRun') || 'null'), lastMail: JSON.parse(await env.AD.get('lastMail') || 'null'), bkSync: JSON.parse(await env.AD.get('bkSync') || 'null'), server: !!(await env.AD.get('server')), connected: !!(await env.AD.get('rt')), owner: await env.AD.get('owner') }, 200, c.h); }
     if (url.pathname === '/run') { const r = await hourly(env); return J(r, 200, c.h); }

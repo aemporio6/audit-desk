@@ -1,0 +1,111 @@
+#!/usr/bin/env node
+// Audit Desk – night audit on the server (Hostinger, Node 22).
+// Runs the tool's OWN code (index.html) without a screen: the same Drive check and the same audit as on the phone,
+// so the night numbers are the tool's numbers. It only READS Google Drive (every write is refused here) and
+// it never saves into the tool's data – it sends a short result to the Audit Desk server, which the morning email uses.
+//
+//   node night.js                       → real run (settings in ~/audit_desk/night.json: { "api": "...", "key": "adk_..." })
+//   node night.js --fake-drive DIR --state FILE.json --out FILE.json   → test run with local files (no network)
+'use strict';
+const fs = require('fs'), path = require('path'), os = require('os');
+const { JSDOM, VirtualConsole } = require('jsdom');
+const ROOT = process.env.AD_APP_DIR || path.resolve(__dirname, '..', '..');
+const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
+const FAKE = arg('--fake-drive'), STATE = arg('--state'), OUT = arg('--out');
+const LOCAL = !!STATE || (!!FAKE && !process.env.AD_NIGHT_CONFIG); // test run without the server
+const T0 = Date.now(), log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const LIMIT_MS = +(process.env.AD_NIGHT_LIMIT_MS || 25 * 60e3);
+
+function settings() {
+  const f = process.env.AD_NIGHT_CONFIG || path.join(os.homedir(), 'audit_desk', 'night.json');
+  return JSON.parse(fs.readFileSync(f, 'utf8'));
+}
+async function api(S, p, opt = {}) {
+  const r = await fetch(S.api + '/index.php?r=' + p.replace(/^\//, ''), Object.assign({}, opt, { headers: Object.assign({ 'Content-Type': 'application/json', 'X-Api-Key': S.key }, opt.headers || {}) }));
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(`server ${r.status}: ${j.message || ''}`); return j;
+}
+
+// a local folder that looks like Google Drive to the tool (tests)
+function fakeDrive(dir) {
+  const list = fs.readdirSync(dir).filter(n => !/^expected/i.test(n) && fs.statSync(path.join(dir, n)).isFile());
+  const meta = n => ({ id: 'F_' + Buffer.from(n).toString('hex'), title: n, mimeType: /\.csv$/i.test(n) ? 'text/csv' : /\.xlsx?$/i.test(n) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : /\.(jpe?g|png)$/i.test(n) ? 'image/jpeg' : 'application/octet-stream', modifiedTime: '2026-01-01T00:00:00Z' });
+  return { async callTool(_, tool, i) {
+    if (tool === 'get_file_metadata') return { structuredContent: i.fileId === 'FAKEROOT' ? { id: 'FAKEROOT', title: 'Golden', mimeType: 'application/vnd.google-apps.folder' } : meta(Buffer.from(i.fileId.slice(2), 'hex').toString()) };
+    if (tool === 'search_files') return { structuredContent: { files: /FAKEROOT/.test(i.query) ? list.map(meta) : [] } };
+    if (tool === 'download_file_content') return { structuredContent: { content: fs.readFileSync(path.join(dir, Buffer.from(i.fileId.slice(2), 'hex').toString())).toString('base64') } };
+    throw Object.assign(new Error('read only: ' + tool), { code: 'read_only' });
+  } };
+}
+
+async function run() {
+  const S = LOCAL ? null : settings();
+  let job;
+  if (LOCAL) job = { state: STATE ? JSON.parse(fs.readFileSync(STATE, 'utf8')) : {}, token: 'fake', email: 'aemporio6@gmail.com' };
+  else job = await api(S, '/night/job');
+  if (!job.token) { const r = { ok: false, at: new Date().toISOString(), why: 'No Google Drive pass from the helper tonight (it gives one at 01:00 Pakistan time).' }; if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(r) }); log(r.why); return r; }
+  if (job.encrypted) { const r = { ok: false, at: new Date().toISOString(), why: 'The data is locked with a passphrase, so the server cannot read it.' }; if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(r) }); return r; }
+
+  // the tool's page, with the Excel reader put inside (no network for scripts)
+  let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  html = html.replace(/<script src="lib\/xlsx\.full\.min\.js"><\/script>/, () => '<script>' + fs.readFileSync(path.join(ROOT, 'lib', 'xlsx.full.min.js'), 'utf8') + '</script>');
+  const errors = [], vc = new VirtualConsole(); vc.on('jsdomError', e => { if (!/Not implemented|Could not parse CSS/.test(String(e && e.message))) errors.push(String(e && e.message).slice(0, 300)); });
+  const nodeFetch = globalThis.fetch;
+  const dom = new JSDOM(html, { url: 'https://audit.moreorderz.com/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse(w) {
+      const { indexedDB, IDBKeyRange } = require('fake-indexeddb'); w.indexedDB = indexedDB; w.IDBKeyRange = IDBKeyRange;
+      Object.defineProperty(w, 'crypto', { value: globalThis.crypto }); w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
+      // file bytes must be the page's own ArrayBuffer (the Excel reader checks "instanceof ArrayBuffer")
+      const own = b => { const o = new w.ArrayBuffer(b.byteLength); new w.Uint8Array(o).set(new Uint8Array(b)); return o; };
+      w.Blob = class extends Blob { async arrayBuffer() { return own(await super.arrayBuffer()); } };
+      w.File = class extends File { async arrayBuffer() { return own(await super.arrayBuffer()); } }; w.FormData = FormData; w.Response = Response; w.Headers = Headers; w.structuredClone = structuredClone;
+      w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { }, addListener() { } });
+      w.ResizeObserver = w.IntersectionObserver = class { observe() { } disconnect() { } unobserve() { } };
+      w.scrollTo = () => { }; w.print = () => { }; w.open = () => null; w.alert = w.confirm = w.prompt = () => null;
+      w.AD_NIGHT = true; if (FAKE) w.__fake = fakeDrive(FAKE);
+      // READ ONLY: only GET requests to Google Drive leave this page; nothing is written anywhere
+      w.fetch = async (u, o = {}) => { const url = String(u && u.url || u), m = String(o.method || 'GET').toUpperCase();
+        if (m === 'GET' && /^https:\/\/www\.googleapis\.com\/drive\/v3\/files/.test(url) && !FAKE) return nodeFetch(url, o);
+        throw new Error('night audit: blocked ' + m + ' ' + url.slice(0, 60)); };
+    } });
+  const w = dom.window;
+  // wait until the tool has started
+  const ready = () => { try { return w.eval("typeof K !== 'undefined' && !!K.acc && typeof driveSync === 'function'"); } catch (e) { return false; } };
+  for (let i = 0; i < 300 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+  await new Promise(r => setTimeout(r, 800));
+  if (!ready()) throw new Error('the tool did not start: ' + errors.slice(0, 3).join(' | '));
+  const R = await w.eval(`(async (state, fake) => {
+    const inner = v => v && typeof v === 'object' && !Array.isArray(v) && 'data' in v && Object.keys(v).length <= 4 ? v.data : v;
+    Object.keys(state || {}).forEach(k => { if (k in K) K[k] = inner(state[k]); });
+    if (!K.acc) K.acc = []; K.prefs = K.prefs || {}; K.prefs.viewAs = 'Owner';
+    GW.token = 'night'; GW.exp = Date.now() + 3600e3; GW.email = 'aemporio6@gmail.com';
+    if (fake) K.prefs.driveRoots = [{ id: 'FAKEROOT', name: 'Golden' }];
+    // read only: the tool may list and download, never create, move or change
+    const base = fake ? window.__fake : GDRIVE;
+    DRV.mcp = { listTools: async () => ({ fileArgs: false, servers: [] }), callTool: (s, tool, i) => tool === 'search_files' ? base.callTool(s, tool, i).then(r => { const P = r && (r.structuredContent || r.payload); if (P && P.files) { const keep = P.files.filter(f => !/^image[/]|[/]pdf$/.test(f.mimeType || '')); window.__skipped = (window.__skipped || 0) + P.files.length - keep.length; P.files = keep; } return r; }) : /^(get_file_metadata|download_file_content)$/.test(tool) ? base.callTool(s, tool, i) : Promise.reject(Object.assign(new Error('night audit is read only'), { code: 'read_only' })) };
+    archiveOld = async () => 0; driveArchive = async () => ''; syncPush = () => { }; srvMirror = async () => { }; helperCall = async () => null;
+    invalidate();
+    await driveSync(true);
+    invalidate();
+    const keys = grpKeys(), today = new Date().toISOString().slice(0, 10);
+    const rows = keys.map(k => { const [id, m] = k.split('|'), a = acctById(id); let W = null, s = {}, G = null, P = null; try { W = wsWater(k); s = wsStat(k); G = ledger(k); P = proof4(k); } catch (e) { }
+      const A = getAudit(id, m), lk = K.locks[k];
+      return { k, acct: a ? a.name : id, month: m, sales: W ? W.gross : 0, profit: A && A.profit || 0, bad: s.bad || 0, warn: s.warn || 0, lock: !!lk, changedAfterLock: !!(lk && A && Math.abs((A.profit || 0) - (lk.profit || 0)) > 1), ledgerOk: G ? G.ok : null, proven: P ? P.all : null, orders: P ? P.n : null, pastClose: !lk && typeof mcCutDate === 'function' && today > mcCutDate(m) };
+    });
+    let F = []; try { F = fraudChecks().map(f => ({ s: f.s, t: f.t, id: f.id, where: f.list.map(x => x.acct + ' ' + x.month).slice(0, 4), money: f.money || 0 })); } catch (e) { }
+    const parts = activeParts(), unplaced = parts.filter(p => p.waiting || (!p.acct && ['ebay_txn', 'ebay_orders', 'mkt_orders', 'market_sales', 'va_sheet'].includes(p.kind))).length;
+    return { fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
+  })`)(job.state, !!FAKE);
+  const latest = {}; R.rows.forEach(r => { const a = r.k.split('|')[0]; if (!latest[a] || latest[a].month < r.month) latest[a] = r; });
+  const res = Object.assign({ ok: true, at: new Date().toISOString(), seconds: Math.round((Date.now() - T0) / 1000), app: w.eval('APPV'), accounts: Object.keys(latest).length,
+    mistakes: R.rows.reduce((t, r) => t + r.bad, 0), latest: Object.values(latest).sort((x, y) => x.acct.localeCompare(y.acct)), ledgerAllOk: R.rows.every(r => r.ledgerOk !== false) }, R, { pageErrors: errors.slice(0, 10) });
+  if (!LOCAL) await api(S, '/night/result', { method: 'POST', body: JSON.stringify(res) });
+  if (OUT) fs.writeFileSync(OUT, JSON.stringify(res, null, 1));
+  log(`night audit: ${res.files} files, ${res.rows.length} account-months, ${res.mistakes} mistakes, ${res.checks.length} cross-account points, ${res.seconds}s`);
+  w.close(); return res;
+}
+module.exports = { run };
+if (require.main === module) {
+  const stop = setTimeout(() => { console.error('night audit: stopped after the time limit'); process.exit(2); }, LIMIT_MS); stop.unref();
+  if (FAKE) globalThis.__fakeDriveDir = FAKE;
+  run().then(() => process.exit(0)).catch(async e => { console.error('night audit failed:', e && e.stack || e); try { if (!LOCAL) await api(settings(), '/night/result', { method: 'POST', body: JSON.stringify({ ok: false, at: new Date().toISOString(), why: String(e && e.message || e).slice(0, 300) }) }); } catch (x) { } process.exit(1); });
+}

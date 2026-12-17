@@ -40,6 +40,7 @@ const php = spawn('php', ['-S', '127.0.0.1:' + PORT, '-t', root], { env: Object.
     await ACT.tmOff({ dataset: { e: 'waqas@example.com' } }); out.teamOff = SRV.team.users.some(u => u.email === 'waqas@example.com' && +u.active === 0);
     logErr(new Error('test boom 42'), 'glass'); await errFlush(); await ACT.errLoad(); out.errs = (SRV.errs || []).some(x => /test boom/.test(x.msg)) && /Errors inside the tool/.test(document.querySelector('#teamCard').innerText);
     out.manifest = !!document.querySelector('link[rel="manifest"]');
+    await ACT.nightLoad(); out.night = !!document.querySelector('#nightCard') && /No night audit yet/.test(document.querySelector('#nightCard').innerText);
     await ACT.acLoad(); out.access = /Last 24 hours/.test(document.querySelector('#teamCard').innerText) && SRV.acc.last.length > 5;
     go('settings'); await w(150); out.morning = !!document.querySelector('#morningCard'); out.board = Array.isArray(morningBoard());
     out.errors = K.errors.filter(e => /server/.test(e.where)).map(e => e.m);
@@ -55,7 +56,7 @@ const php = spawn('php', ['-S', '127.0.0.1:' + PORT, '-t', root], { env: Object.
   ok(!!r.found, 'a day can be found with the date box (' + r.found + ')');
   ok(r.backAsk && r.notYet && r.backDone, 'bring back shows the numbers first, then writes the day back');
   ok(r.team && r.teamAdded && r.teamOff && r.access, 'team on the server: add, switch off, access log shown');
-  ok(r.errs, 'errors inside the tool reach the server and show in Settings'); ok(r.manifest, 'app manifest linked (install on the phone)');
+  ok(r.errs, 'errors inside the tool reach the server and show in Settings'); ok(r.manifest, 'app manifest linked (install on the phone)'); ok(r.night, 'Settings shows the night audit card');
   ok(r.morning && r.board, 'Settings shows what works while the tool is closed; the morning board is built');
   ok(!r.errors.length && !errs.length, 'no errors ' + r.errors.concat(errs).join(' | '));
   console.log(F ? F + ' FAILED' : 'ALL SERVER-UI TESTS PASS'); process.exitCode = F ? 1 : 0;

@@ -18,4 +18,11 @@ if [ -d api ]; then mkdir -p "$W/api"; cp -rf api/. "$W/api/"; fi
 cp -f server/htaccess "$W/.htaccess"
 rm -f "$W/default.php"
 php "$W/api/index.php" install >/dev/null 2>&1 || echo "note: install of new tables did not run"
+# night audit (Node 22 on Hostinger): install its two packages when they changed; make its own key once
+NODEBIN=/opt/alt/alt-nodejs22/root/usr/bin
+if [ -x "$NODEBIN/node" ] && [ -f "$R/server/night/package-lock.json" ]; then
+  L=$(sha1sum "$R/server/night/package-lock.json" | cut -c1-40)
+  if [ ! -d "$R/server/night/node_modules" ] || [ "$(cat "$HOME/audit_desk/night.lock" 2>/dev/null)" != "$L" ]; then (cd "$R/server/night" && PATH="$NODEBIN:$PATH" npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1) && echo "$L" > "$HOME/audit_desk/night.lock" || echo "note: night audit packages not installed"; fi
+  [ -f "$HOME/audit_desk/night.json" ] || php "$W/api/index.php" nightkey >/dev/null 2>&1 || echo "note: night key not made"
+fi
 echo "deployed $(git rev-parse --short HEAD) $(date -u +%FT%TZ)" | tee -a "$HOME/audit_desk/deploy.log"

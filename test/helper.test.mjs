@@ -35,6 +35,7 @@ ok((await call('/status', { key, month: 'November 2026', missing: [{ acct: 'VOZU
 const bkDrive = {}; let up = 0, trashed = 0; const SK = 'adk_' + 'a'.repeat(48);
 globalThis.fetch = (f => async (u, o = {}) => { u = String(u); const R = (j, s = 200) => new Response(JSON.stringify(j), { status: s, headers: { 'Content-Type': 'application/json' } });
   if (u.startsWith('https://audit.moreorderz.com/api/')) { if ((o.headers || {})['X-Api-Key'] !== SK) return R({ error: 'bad_key' }, 403);
+    if (u.endsWith('r=night')) return R({ night: globalThis.NIGHT || null }); if (u.endsWith('r=access')) return R({ ok: true, alerts: [], fails: 0 });
     if (u.endsWith('r=backups')) return R({ backups: [{ date: '2026-12-16', sha256: 's16' }, { date: '2026-12-17', sha256: 's17' }] });
     if (u.includes('/file')) return new Response(new Uint8Array([31, 139, 8, 0])); }
   if (u.includes('upload/drive/v3/files')) { up++; return R({ id: 'U' + up }); }
@@ -48,4 +49,9 @@ await call('/status', { key, month: 'December 2026', missing: [{ acct: 'VOZU', n
 const before = mails.length; const mo = await call('/morning', { key }); const last = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
 ok(mo.j.ok && mails.length === before + 1, 'morning message sent');
 ok(last.includes('VCOM · Nov 2026: profit £1,234.56 · 2 mistakes') && last.includes('Mani · Oct 2026: profit £50.00 · locked') && last.includes('VOZU: bank statement') && last.includes('BACKUPS: 2 kept, newest 2026-12-17'), 'morning message names accounts, missing files and backups');
+globalThis.NIGHT = { ok: true, at: new Date().toISOString(), files: 137, mistakes: 3, ledgerAllOk: true, rows: [1, 2, 3], checks: [1], latest: [{ acct: 'Bizmart UK', month: '2026-11', profit: 98765, bad: 3, warn: 0, lock: false }] };
+await call('/morning', { key }); const m2 = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
+ok(m2.includes('NIGHT AUDIT on the server') && m2.includes('137 files read') && m2.includes('Bizmart UK · 2026-11: profit £987.65 · 3 mistakes'), 'morning message uses last night\'s server audit');
+globalThis.NIGHT = { ok: false, at: new Date().toISOString(), why: 'No Google Drive pass' }; await call('/morning', { key }); const m3 = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
+ok(m3.includes('NIGHT AUDIT: did not run last night – No Google Drive pass'), 'morning message says when the night audit did not run');
 console.log(fails ? `${fails} FAILED` : 'ALL HELPER TESTS PASS'); process.exitCode = fails ? 1 : 0;
