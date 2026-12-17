@@ -84,6 +84,9 @@ ok "access log: refused sign-ins counted and alerted" "$(c -H 'Authorization: Be
 ok "access log lists calls with who and answer" "$(c -H 'Authorization: Bearer good' ${B}access)" '"route":"/state","status":403'
 ok "a key sees only the access summary" "$(c -H "X-Api-Key: $W" ${B}access | grep -c '"last"' || true)" '^0'
 ok "partner cannot see the access log" "$(c -H 'Authorization: Bearer partner' ${B}access)" 'owner_only'
+ok "tool errors are kept" "$(c -X POST -H 'Authorization: Bearer good' -d '{"ver":"3.16.0","errors":[{"where":"glass","m":"x is 12"},{"where":"glass","m":"x is 13"}]}' ${B}errors)" '"kept":2'
+ok "same error counted once a day" "$(c -H 'Authorization: Bearer good' ${B}errors)" '"n":2'
+ok "a key cannot read errors" "$(c -H "X-Api-Key: $W" ${B}errors)" 'owner_only'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }

@@ -6,6 +6,7 @@ step() { echo "== $1"; shift; if "$@"; then echo "   ok"; else echo "   FAILED";
 step "script syntax" node -e "const s=require('fs').readFileSync('index.html','utf8');let b=0;[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach(x=>{try{new Function(x[1])}catch(e){console.log(e.message);b=1}});process.exit(b)"
 step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && git diff --quiet -- test/golden/expected.json'
 step "screens and readers" node test/review.test.js
+step "phone app files" node -e "require('vm').createScript(require('fs').readFileSync('sw.js','utf8'));const m=JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'));if(!m.icons.every(i=>require('fs').existsSync(i.src)))throw 1"
 step "Cloudflare helper" node test/helper.test.mjs
 step "Server API (Hostinger)" test/api.test.sh
 step "Backup keep rule" php test/backup-keep.test.php

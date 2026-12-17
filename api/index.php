@@ -7,7 +7,7 @@
 // Secrets never live here: the database password etc. are in ~/audit_desk/config.php (outside public_html).
 declare(strict_types=1);
 
-const AD_API_VERSION = '1.1.0';
+const AD_API_VERSION = '1.2.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
 const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
@@ -40,10 +40,11 @@ function ad_install(): array {
     "CREATE TABLE IF NOT EXISTS ad_api_keys (id $ai, name VARCHAR(120) NOT NULL, key_hash CHAR(64) NOT NULL, key_tail VARCHAR(8) NOT NULL, can_write TINYINT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, created_at VARCHAR(30) NOT NULL, created_by VARCHAR(190), last_used VARCHAR(30))$eng",
     "CREATE TABLE IF NOT EXISTS ad_settings (k VARCHAR(80) PRIMARY KEY, v TEXT)$eng",
     "CREATE TABLE IF NOT EXISTS ad_users (email VARCHAR(190) PRIMARY KEY, name VARCHAR(120), role VARCHAR(20) NOT NULL, accounts TEXT, active TINYINT NOT NULL DEFAULT 1, added_at VARCHAR(30) NOT NULL, added_by VARCHAR(190), last_seen VARCHAR(30))$eng",
+    "CREATE TABLE IF NOT EXISTS ad_errors (id $ai, day VARCHAR(10) NOT NULL, hash CHAR(40) NOT NULL, first_at VARCHAR(30) NOT NULL, last_at VARCHAR(30) NOT NULL, n INT NOT NULL DEFAULT 1, who VARCHAR(190), ver VARCHAR(20), place VARCHAR(80), msg TEXT)$eng",
     "CREATE TABLE IF NOT EXISTS ad_access (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), role VARCHAR(20), ip VARCHAR(64), method VARCHAR(8), route VARCHAR(80), status INT)$eng",
   ];
   foreach ($sql as $q) $db->exec($q);
-  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access']];
+  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function ad_log(string $who, string $action, $detail): void {
@@ -123,7 +124,9 @@ function ad_access_summary(): array {
   $newOwnerIps = array_column($q('SELECT DISTINCT ip FROM ad_access WHERE at >= ? AND who IN (' . implode(',', array_fill(0, max(1, count($owners)), '?')) . ') AND status < 400', array_merge([$since], $owners ?: ['-'])), 'ip');
   $fresh = $oldIps ? array_values(array_diff($newOwnerIps, $oldIps)) : [];
   if ($fresh) $alerts[] = 'The owner account was used from a new place (' . implode(', ', $fresh) . ')';
-  return ['fails' => count($fails), 'failList' => $fails, 'people' => $people, 'places' => count($ips), 'alerts' => $alerts];
+  $errs = 0; try { $e = $q('SELECT COALESCE(SUM(n),0) AS n FROM ad_errors WHERE last_at >= ?', [$since]); $errs = (int)($e[0]['n'] ?? 0); } catch (Throwable $x) { }
+  if ($errs >= 3) $alerts[] = $errs . ' errors inside the tool in the last 24 hours';
+  return ['errors' => $errs, 'fails' => count($fails), 'failList' => $fails, 'people' => $people, 'places' => count($ips), 'alerts' => $alerts];
 }
 
 // ---------- the data ----------
@@ -310,6 +313,17 @@ function ad_route(): void {
     if (!$who['owner']) { if (empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.'); ad_out(200, ['ok' => true, 'fails' => $sum['fails'], 'places' => $sum['places'], 'alerts' => $sum['alerts'], 'people' => count($sum['people'])]); }
     ad_out(200, ['ok' => true] + $sum + ['last' => ad_db()->query('SELECT at, who, role, ip, method, route, status FROM ad_access ORDER BY id DESC LIMIT 200')->fetchAll()]);
   }
+  // ---- error monitoring: the tool sends its errors here (same error counted once a day) ----
+  if ($path === '/errors' && $method === 'POST') {
+    $who = ad_caller(); $b = ad_body(); $L = array_slice((array)($b['errors'] ?? []), 0, 20); $day = gmdate('Y-m-d'); $n = 0;
+    foreach ($L as $e) { $e = (array)$e; $msg = substr((string)($e['m'] ?? ''), 0, 1500); if ($msg === '') continue; $place = substr((string)($e['where'] ?? ''), 0, 80); $h = sha1($place . '|' . preg_replace('/\d+/', '#', substr($msg, 0, 300)));
+      $s = ad_db()->prepare('SELECT id FROM ad_errors WHERE day = ? AND hash = ?'); $s->execute([$day, $h]); $r = $s->fetch();
+      if ($r) ad_db()->prepare('UPDATE ad_errors SET n = n + 1, last_at = ? WHERE id = ?')->execute([ad_now(), $r['id']]);
+      else ad_db()->prepare('INSERT INTO ad_errors (day, hash, first_at, last_at, n, who, ver, place, msg) VALUES (?,?,?,?,1,?,?,?,?)')->execute([$day, $h, ad_now(), ad_now(), $who['who'], substr((string)($b['ver'] ?? ''), 0, 20), $place, $msg]);
+      $n++; }
+    ad_out(200, ['ok' => true, 'kept' => $n]);
+  }
+  if ($path === '/errors' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'errors' => ad_db()->query('SELECT day, first_at, last_at, n, who, ver, place, msg FROM ad_errors ORDER BY last_at DESC LIMIT 100')->fetchAll()]); }
   // ---- API keys (connections) ----
   if ($path === '/keys' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'keys' => ad_db()->query('SELECT id, name, key_tail, can_write, active, created_at, created_by, last_used FROM ad_api_keys ORDER BY id DESC')->fetchAll()]); }
   if ($path === '/keys' && $method === 'POST') {
