@@ -14,4 +14,5 @@ cp -rf ocr/. "$W/ocr/"
 if [ -d api ]; then mkdir -p "$W/api"; cp -rf api/. "$W/api/"; fi
 cp -f server/htaccess "$W/.htaccess"
 rm -f "$W/default.php"
+php "$W/api/index.php" install >/dev/null 2>&1 || echo "note: install of new tables did not run"
 echo "deployed $(git rev-parse --short HEAD) $(date -u +%FT%TZ)" | tee -a "$HOME/audit_desk/deploy.log"

@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.14.0';
+const APPV = '3.15.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6081,5 +6081,243 @@ document.addEventListener('change', e => { const t = e.target; if (t && t.id ===
 { const g = GROUPS.find(g => g[0] === 'g_audit'); if (g && !g[3].some(x => x[0] === 'group')) g[3].splice(1, 0, ['group', 'Group report']); VIEW_NAME.group = 'Group report'; }
 // the helper keeps only one server key: older ones are switched off when it is linked again
 { const _hsl314 = helperServerLink; helperServerLink = async function (force) { const r = await _hsl314.apply(this, arguments); if (r && force) { try { const L = (await srvFetch('/keys')).keys.filter(k => /Cloudflare helper/.test(k.name) && +k.active); for (const k of L.slice(1)) await srvFetch('/keys/' + k.id, { method: 'DELETE' }); } catch (e) { } } return r; }; }
+
+/* v3.15 — Ledger (khata): every money line of an account-month as one line with where it came from (file, tab, row).
+   Tap any number in "How the profit was worked out" → the lines that make it, and proof that they add up to it. */
+// order sheets: remember which file, tab and row each order came from (one order per row, same order as the rows)
+{ const _as315 = AD.auditSheet; AD.auditSheet = function (parts, month) { const res = _as315.apply(this, arguments); try { let i = 0; (parts || []).forEach(p => (p.rows || []).forEach(r => { const o = res.orders[i++]; if (o) o._src = { file: p._file ? p._file.name : '', tab: p.sheet || '', row: r.row || null }; })); } catch (e) { } return res; }; }
+const LED_T = { sale: ['Sale', 'in'], refund: ['Refund to buyer', 'out'], fee: ['Fee / postage / ads', 'out'], other: ['Other line in the report', 'out'], cost: ['Cost of goods', 'out'], supref: ['Supplier refund', 'in'], vat: ['VAT', 'out'], adj: ['Worked out by the audit', 'out'], payout: ['Payout to bank (not profit)', 'cash'], hold: ['Money held (not profit)', 'cash'], skip: ['Counted once (same order twice)', 'cash'] };
+function ledger(key) {
+  const [id, m] = key.split('|'), A = getAudit(id, m); if (!A || !A.sums || A.error) return null;
+  const L = [], add = (t, amt, x) => L.push(Object.assign({ t, amt: Math.round(amt || 0) }, x));
+  if (A.kind === 'ebay') {
+    const P = activeParts('ebay_txn').filter(p => p.acct === id && p.month === m && !p.replacedBy), where = new Map();
+    P.forEach(p => (p.lines || []).forEach(l => where.set(l, p)));
+    const T = txnMerged(id, m), cv = (l, v) => Math.round((v || 0) * (l.brate || 1) * 100);
+    (T ? T.lines : []).forEach(l => { const p = where.get(l) || T, src = { file: p._file ? p._file.name : '', tab: p.sheet || '', row: l.r || null, order: l.order || '', date: l.date || '', what: l.type + (l.desc ? ' · ' + l.desc : '') };
+      const t = l.type;
+      if (t === 'Payout' || t === 'Secondary payout') return add('payout', -l.net, src);
+      if (t === 'Hold') return add('hold', l.net, src);
+      if (t === 'Order') { const g = cv(l, l.grossRaw); add('sale', g, src); if (l.net - g) add('fee', l.net - g, Object.assign({}, src, { what: 'Fees on this sale' })); return; }
+      if (t === 'Refund' || t === 'Claim' || t === 'Payment dispute') { const g = cv(l, l.grossRaw); add('refund', g, src); if (l.net - g) add('fee', l.net - g, Object.assign({}, src, { what: 'Fees given back on this refund' })); return; }
+      if (t === 'Other fee' || t === 'Postage label' || t === 'Shipping label') return add('fee', l.net, src);
+      add('other', l.net, src); });
+    const VA = new Map(); activeParts('va_sheet').filter(p => p.acct === id).forEach(p => (p.rows || []).forEach(r => { if (r.order && !VA.has(r.order)) VA.set(r.order, { file: p._file.name, tab: p.sheet || r.tab || '', row: r.row || null }); }));
+    const AE = new Map(); activeParts('ae_orders').forEach(p => (p.rows || []).forEach(r => { if (!AE.has(String(r.ae))) AE.set(String(r.ae), { file: p._file.name, tab: p.sheet || '' }); }));
+    (A.orders || []).forEach(o => { if (!o.date || o.cost == null) return; const ae = String(o.ae || '').split(/\s*\+\s*/)[0];
+      const s = o.costSrc === 'VA sheet' && VA.get(o.order) ? VA.get(o.order) : o.costSrc === 'AliExpress export' && AE.get(ae) ? AE.get(ae) : { file: o.costSrc || '', tab: '', row: null };
+      add('cost', -o.cost, Object.assign({}, s, { order: o.order, date: o.date, what: (o.costSrc || 'Cost') + (o.ae ? ' · AliExpress ' + o.ae : '') })); });
+    if (A.supplierRefunds) add('supref', A.supplierRefunds, { file: A.aeMatch ? 'Bank / card statement' : 'AliExpress orders export', what: 'AliExpress refunds this month', order: '', date: '' });
+    const adj = A.profit - (A.sums.net - (A.cogs || 0) + (A.supplierRefunds || 0)); if (adj) add('adj', adj, { file: '', what: 'Other change made by the audit (VAT, money paid outside eBay, returns)', order: '', date: '' });
+  } else if (A.sheet) {
+    (A.orders || []).forEach(o => { const s = Object.assign({ order: o.order, date: o.date || '' }, o._src || { file: (A.files || [])[0] || '' });
+      if (o.dup) return add('skip', 0, Object.assign({ what: 'Same order number again – not counted' }, s));
+      if (o.gross) add('sale', o.gross, Object.assign({ what: 'Selling price' }, s)); if (o.fees) add('fee', o.fees, Object.assign({ what: 'Marketplace fee' }, s)); if (o.cost) add('cost', -o.cost, Object.assign({ what: 'Source price' + (o.srcOrder ? ' · ' + o.srcOrder : '') }, s)); });
+    if (A.vatDue) add('vat', -A.vatDue, { file: '', what: 'VAT for HMRC (worked out by the tool)', order: '', date: '' });
+    const adj = A.profit - (A.sums.gross + A.sums.fees - (A.cogs || 0) - (A.vatDue || 0)); if (adj) add('adj', adj, { file: '', what: 'Other change made by the audit', order: '', date: '' });
+  } else {
+    const P = activeParts('market_sales').filter(p => p.acct === id && p.month === m), where = new Map(); P.forEach(p => (p.rows || []).forEach(r => where.set(r, p)));
+    (A.rows || []).forEach((r, i) => { const p = where.get(r) || {}, t = String(r.type || '').toLowerCase(), net = r.total != null ? r.total : (r.sales || r.fees ? (r.sales || 0) + (r.fees || 0) : (r.amount || 0) - Math.abs(r.fee || 0));
+      const src = { file: p._file ? p._file.name : (A.files || [])[0] || '', tab: p.sheet || '', row: r.row || null, order: r.order || '', date: r.date || '', what: r.type || '' };
+      if (/transfer|payout|deposit|withdraw|disburse/.test(t)) return add('payout', -net, src);
+      if (!r.order) return add('other', net, src);
+      const s = r.sales || (!r.sales && !/fee/.test(t) ? r.amount || 0 : 0); let k = 0;
+      if (/refund|return|chargeback|a-to-z|claim/.test(t) || s < 0) { add('refund', s, src); k += s; } else if (s) { add('sale', s, src); k += s; }
+      if (net - k) add('fee', net - k, Object.assign({}, src, { what: (r.type || '') + ' · fees' })); });
+    (A.orders || []).forEach(o => { if (o.gross > 0 && o.cost != null) add('cost', -o.cost, { file: o.costSrc, tab: '', row: null, order: o.order, date: o.date || '', what: o.costSrc }); });
+    const adj = A.profit - (A.sums.net - (A.cogs || 0)); if (adj) add('adj', adj, { file: '', what: 'Other change made by the audit', order: '', date: '' });
+  }
+  const sum = ts => L.filter(x => ts.includes(x.t)).reduce((a, x) => a + x.amt, 0);
+  const tot = { sales: sum(['sale']), fees: sum(['fee', 'refund', 'other']), cost: sum(['cost', 'supref']), vat: sum(['vat']), adj: sum(['adj']), payouts: sum(['payout']), holds: sum(['hold']) }; tot.profit = tot.sales + tot.fees + tot.cost + tot.vat + tot.adj;
+  // proof: the lines give the same numbers as the audit
+  const W = wsWater(key) || { L: [] }, wv = re => W.L.filter(x => re.test(x[1])).reduce((a, x) => a + x[2], 0);
+  const C = [['Sales', tot.sales, A.sheet ? A.sums.gross : A.sums.gross], ['Fees, refunds, postage', tot.fees, A.sheet ? A.sums.fees : A.sums.net - A.sums.gross], ['Cost of goods', tot.cost, A.sheet ? -A.cogs : -(A.cogs || 0) + (A.supplierRefunds || 0)], ['Profit', tot.profit, A.profit]].map(([k, a, b]) => ({ k, ledger: a, audit: b, ok: Math.abs(a - b) <= 1 }));
+  if (W.L.length) C.push({ k: 'Same as “How the profit was worked out”', ledger: tot.sales, audit: W.gross, ok: Math.abs(tot.sales - W.gross) <= 1 && Math.abs(tot.cost - wv(/cost of goods/i)) <= 1 });
+  return { key, A, lines: L, tot, checks: C, ok: C.every(c => c.ok) };
+}
+// which ledger lines make each line of "How the profit was worked out"
+function ledTypesFor(label) { return /^Sales/i.test(label) ? ['sale'] : /cost of goods/i.test(label) ? ['cost', 'supref'] : /^VAT/i.test(label) ? ['vat'] : /^Other/i.test(label) ? ['adj'] : /fees/i.test(label) ? ['fee', 'refund', 'other'] : /profit/i.test(label) ? ['sale', 'fee', 'refund', 'other', 'cost', 'supref', 'vat', 'adj'] : []; }
+S.led = S.led || { q: '', t: '', n: 200 };
+function ledSrc(x) { return x.file ? `${esc(x.file)}${x.tab ? ' · ' + esc(x.tab) : ''}${x.row ? ' · row ' + x.row : ''}` : '<span class="note">worked out by the tool</span>'; }
+function ledHTML(key, types, title, shown) {
+  const G = ledger(key); if (!G) return '<p>No audit for this month yet.</p>';
+  const [id, m] = key.split('|'), q = (S.led.q || '').trim().toLowerCase();
+  let rows = G.lines.filter(x => !types || types.includes(x.t)); const total = rows.reduce((a, x) => a + x.amt, 0);
+  if (!types && S.led.t) rows = rows.filter(x => x.t === S.led.t);
+  if (q) rows = rows.filter(x => (x.order + ' ' + x.what + ' ' + x.file + ' ' + x.date).toLowerCase().includes(q));
+  const cnt = {}; G.lines.forEach(x => { cnt[x.t] = (cnt[x.t] || 0) + 1; });
+  const same = shown == null || Math.abs(total - shown) <= 1;
+  return `<div class="row between"><h2 style="margin:0">${esc(title || 'Ledger – every money line')}</h2><button class="btn sm" data-act="close">Close</button></div>
+  <div class="note">${esc(acctById(id).name)} · ${esc(MLL(m))}</div>
+  ${types ? `<div class="ledsum ${same ? 'ok' : 'bad'}"><b>${rows.length} line${rows.length === 1 ? '' : 's'} add up to ${wsN(total)}</b><span>${shown == null ? '' : same ? '✓ the same as the number you tapped' : `✗ the screen shows ${wsN(shown)} – please tell us`}</span></div>`
+    : `<div class="ledsum ${G.ok ? 'ok' : 'bad'}"><b>${G.lines.length} lines · ${G.ok ? '✓ they give exactly the audit’s numbers' : '✗ the lines do not give the audit’s numbers'}</b></div>
+       <table class="tbl ledchk">${G.checks.map(c => `<tr><td>${esc(c.k)}</td><td class="r">${wsN(c.ledger)}</td><td>${c.ok ? '<span class="pill p-ok">✓ same</span>' : `<span class="pill p-bad">audit ${wsN(c.audit)}</span>`}</td></tr>`).join('')}</table>
+       <div class="row" style="gap:6px;flex-wrap:wrap"><select class="in" id="ledT" aria-label="Kind of line"><option value="">All kinds (${G.lines.length})</option>${Object.keys(LED_T).filter(t => cnt[t]).map(t => `<option value="${t}" ${S.led.t === t ? 'selected' : ''}>${esc(LED_T[t][0])} (${cnt[t]})</option>`).join('')}</select>
+       <input class="in" id="ledQ" placeholder="Find an order number, file or word" value="${esc(S.led.q || '')}" style="flex:1;min-width:180px"><button class="btn sm" data-act="ledCsv" data-k="${esc(key)}">Download all lines (CSV)</button></div>`}
+  <div style="overflow-x:auto"><table class="tbl ledt"><tr><th>Date</th><th>Order</th><th>What</th><th class="r">Amount</th><th>Where it comes from</th></tr>
+  ${rows.slice(0, S.led.n).map(x => `<tr class="lt-${LED_T[x.t][1]}"><td>${esc(x.date || '')}</td><td>${esc(x.order || '')}</td><td>${esc(LED_T[x.t][0])}<div class="note">${esc(x.what || '')}</div></td><td class="r"><b>${wsN(x.amt)}</b></td><td class="note">${ledSrc(x)}</td></tr>`).join('')}</table></div>
+  ${rows.length > S.led.n ? `<button class="btn" data-act="ledMore" data-k="${esc(key)}" data-ty="${esc((types || []).join(','))}" data-ti="${esc(title || '')}" data-sh="${shown == null ? '' : shown}">Show more (${rows.length - S.led.n} left)</button>` : ''}
+  <p class="note">Every line is one row of your files (the file name, tab and row are on the right). Payouts and money held are shown but are not profit.</p>`;
+}
+function ledOpen(key, types, title, shown) { S.led.cur = { key, types, title, shown }; layer(`<style>.scrim.led .drawer{width:min(1000px,100%)}.ledsum{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:12px;padding:12px 14px;font-size:16px}.ledsum.ok{background:var(--ok-soft);border:1.5px solid var(--ok)}.ledsum.bad{background:var(--bad-soft);border:1.5px solid var(--bad)}.ledt td.r,.ledchk td.r{text-align:right;white-space:nowrap}.ledt tr.lt-in td:first-child{border-left:4px solid var(--teal)}.ledt tr.lt-out td:first-child{border-left:4px solid var(--slate)}.ledt tr.lt-cash td:first-child{border-left:4px solid var(--line)}.wf tr[data-act]{cursor:pointer}.wf tr[data-act]:hover td{background:var(--soft)}</style>` + ledHTML(key, types, title, shown), 'led'); }
+function ledRe() { const c = S.led.cur; if (c) { const h = ledHTML(c.key, c.types, c.title, c.shown), d = document.querySelector('#layer .drawer'); if (d) { const st = d.querySelector('style'); d.innerHTML = (st ? st.outerHTML : '') + h; } } }
+Object.assign(ACT, {
+  ledOpen: el => { S.led.n = 200; S.led.q = ''; S.led.t = ''; const ty = el.dataset.ty ? el.dataset.ty.split(',') : null; ledOpen(el.dataset.k, ty, el.dataset.ti || null, el.dataset.sh === '' || el.dataset.sh == null ? null : +el.dataset.sh); },
+  ledMore: () => { S.led.n += 500; ledRe(); },
+  ledCsv: async el => { const G = ledger(el.dataset.k); if (!G) return; const [id, m] = el.dataset.k.split('|'); const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const csv = ['Date,Order,Kind,What,Amount (GBP),File,Tab,Row'].concat(G.lines.map(x => [x.date, x.order, LED_T[x.t][0], x.what, (x.amt / 100).toFixed(2), x.file, x.tab, x.row].map(q).join(','))).join('\n');
+    await saveFile(`Ledger ${acctById(id).name} ${m}.csv`.replace(/[^\w .-]/g, ''), new Blob(['\ufeff' + csv], { type: 'text/csv' })); log('Ledger downloaded ' + el.dataset.k); }
+});
+document.addEventListener('change', e => { const t = e.target; if (t && t.id === 'ledT') { S.led.t = t.value; S.led.n = 200; ledRe(); } });
+document.addEventListener('input', e => { const t = e.target; if (t && t.id === 'ledQ') { S.led.q = t.value; S.led.n = 200; clearTimeout(ledRe._t); ledRe._t = setTimeout(() => { ledRe(); const i = document.getElementById('ledQ'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 250); } });
+// every line of "How the profit was worked out" can be tapped; a button opens the whole ledger
+{ const _g315 = wsGlass; wsGlass = function (key) { let h = _g315.apply(this, arguments); if (!h) return h; let W = null; try { W = wsWater(key); } catch (e) { } if (!W) return h;
+  const lab = [...W.L.map(x => [x[1], x[2]]), ['Profit', W.profit]]; let i = 0;
+  h = h.replace(/<tr class="(in|out|res[^"]*)"><td>/g, (s, c) => { const x = lab[i++]; if (!x) return s; const ty = ledTypesFor(c.startsWith('res') ? 'profit' : x[0]); return ty.length ? `<tr class="${c}" data-act="ledOpen" data-k="${esc(key)}" data-ty="${ty.join(',')}" data-ti="${esc(x[0])}" data-sh="${x[1]}" role="button" tabindex="0" title="Tap to see where this number comes from"><td>` : s; });
+  return h.replace('<h3>How the profit was worked out</h3>', `<div class="row between"><h3 style="margin:0">How the profit was worked out</h3><button class="btn sm" data-act="ledOpen" data-k="${esc(key)}">Every line (ledger)</button></div><p class="note" style="margin:4px 0 8px">Tap any line to see the rows of your files that make it.</p>`); }; }
+// four proofs for every sold order: sold (marketplace report) · paid (payout found in the bank / Wise) · bought (supplier order or card payment) · delivered (tracking)
+function proof4(key) {
+  const [id, m] = key.split('|'), A = getAudit(id, m); if (!A || !A.orders || A.error) return null;
+  const P = (s, why) => ({ s, why: why || '' }), out = [];
+  if (A.kind === 'ebay') {
+    const T = txnMerged(id, m), pay = {}; (T ? T.lines : []).forEach(l => { if (l.type === 'Order' && l.order) (pay[l.order] = pay[l.order] || new Set()).add(l.payId || ''); });
+    const pm = new Map(((A.payMatch || {}).list || []).map(x => [x.id, x])), monthPay = new Set((T ? T.lines : []).filter(l => l.type === 'Payout').map(l => l.payId)), only = new Set(((A.orMatch || {}).onlyTxn) || []);
+    A.orders.filter(o => o.date && o.qty > 0).forEach(o => {
+      const sold = !A.orMatch ? P('n', 'eBay money report only – bring the Orders report') : only.has(o.order) ? P('n', 'not in the eBay Orders report') : P('y', 'eBay money report and Orders report');
+      const ids = [...(pay[o.order] || [])]; let paid;
+      if (o.refunded) paid = P('y', 'refunded – no money to come');
+      else if (ids.some(x => !x)) paid = P('n', 'eBay still holds the money');
+      else if (ids.some(x => !monthPay.has(x))) { const nx = getAudit(id, AD.addMonths(m, 1)), npm = new Map((((nx || {}).payMatch || {}).list || []).map(x => [x.id, x])), np = new Set(((txnMerged(id, AD.addMonths(m, 1)) || {}).lines || []).filter(l => l.type === 'Payout').map(l => l.payId));
+        paid = ids.every(x => monthPay.has(x) ? (pm.get(x) || {}).found : (npm.get(x) || {}).found) ? P('y', 'payout found in the statement (next month)') : ids.some(x => !monthPay.has(x) && !np.has(x)) ? P('n', 'paid out after this month – bring next month’s eBay report') : P('n', 'paid out next month – bring that month’s bank / Wise statement'); }
+      else if (!A.payMatch) paid = P('n', 'bring the bank / Wise statement');
+      else paid = ids.every(x => (pm.get(x) || {}).found) ? P('y', 'payout found in ' + ((pm.get(ids[0]) || {}).found.src || 'the statement')) : P('x', 'payout not found in the statement');
+      const bought = o.refunded && !o.cost ? P('y', 'refunded – nothing bought') : o.cost == null ? P('x', 'no cost') : o.costSrc === 'AliExpress export' ? P('y', 'AliExpress order ' + (o.ae || '')) : o.costProof ? P('y', 'card payment ' + o.costProof) : o.costSrc === 'Stock cost list' ? P('y', 'own stock (stock cost list)') : o.ae ? P('n', 'AliExpress number written in the VA sheet – bring the AliExpress export') : P('n', 'cost written in the VA sheet only');
+      const deliv = o.trk ? P('y', 'tracking ' + o.trk) : o.refunded ? P('y', 'refunded') : P('n', A.orMatch ? 'no tracking number' : 'bring the Orders report');
+      out.push({ order: o.order, date: o.date, gross: o.gross, p: [sold, paid, bought, deliv] }); });
+  } else {
+    A.orders.filter(o => !o.dup && (o.gross > 0)).forEach(o => {
+      const refunded = !!o.refunded;
+      const sold = P('y', (o.tab ? o.tab + ' · row ' + o.row : 'order sheet'));
+      const paid = P('n', `bring the ${A.platform || 'marketplace'} payout report`);
+      const bought = refunded && !o.cost ? P('y', 'refunded') : o.cost == null ? P('x', 'no source price') : o.srcOrder && !/pending/i.test(o.srcOrder) ? P('y', 'supplier order ' + o.srcOrder) : P('n', 'no supplier order number');
+      const deliv = o.trk ? P('y', 'tracking ' + o.trk) : refunded ? P('y', 'refunded') : P('n', 'no tracking number');
+      out.push({ order: o.order, date: o.date, gross: o.gross, p: [sold, paid, bought, deliv] }); });
+  }
+  const all = out.filter(x => x.p.every(p => p.s === 'y')).length, cnt = i => ({ y: out.filter(x => x.p[i].s === 'y').length, x: out.filter(x => x.p[i].s === 'x').length });
+  return { list: out, all, n: out.length, by: [0, 1, 2, 3].map(cnt) };
+}
+const P4_NAMES = ['Sold', 'Paid', 'Bought', 'Delivered'];
+S.p4 = S.p4 || { only: true, n: 200 };
+function p4HTML(key) {
+  const R = proof4(key); if (!R) return '<p>No audit for this month yet.</p>'; const [id, m] = key.split('|');
+  const L = S.p4.only ? R.list.filter(x => x.p.some(p => p.s !== 'y')) : R.list, ic = p => `<span class="p4 ${p.s}" title="${esc(p.why)}">${p.s === 'y' ? '✓' : p.s === 'x' ? '!' : '…'}</span>`;
+  return `<div class="row between"><h2 style="margin:0">Four proofs for every order</h2><button class="btn sm" data-act="close">Close</button></div><div class="note">${esc(acctById(id).name)} · ${esc(MLL(m))}</div>
+  <div class="ledsum ${R.all === R.n ? 'ok' : 'bad'}" style="${R.all === R.n ? '' : 'background:var(--warn-soft);border-color:var(--warn)'}"><b>${R.all} of ${R.n} orders have all four proofs</b></div>
+  <div class="p4sum">${P4_NAMES.map((n, i) => `<div><b>${R.by[i].y} of ${R.n}</b><span>${n}</span>${R.by[i].x ? `<em>${R.by[i].x} wrong</em>` : ''}</div>`).join('')}</div>
+  <p class="note">Sold = in the marketplace report · Paid = its payout is in the bank / Wise statement · Bought = supplier order or card payment found · Delivered = tracking number. ✓ proven · … still to bring · ! wrong. Tap a mark to read why.</p>
+  <label class="row" style="gap:8px"><input type="checkbox" id="p4only" ${S.p4.only ? 'checked' : ''}> Show only orders that miss a proof</label>
+  <div style="overflow-x:auto"><table class="tbl ledt"><tr><th>Date</th><th>Order</th><th class="r">Sale</th>${P4_NAMES.map(n => `<th>${n}</th>`).join('')}</tr>
+  ${L.slice(0, S.p4.n).map(x => `<tr><td>${esc(x.date || '')}</td><td>${esc(x.order)}</td><td class="r">${wsN(x.gross)}</td>${x.p.map(p => `<td>${ic(p)}<div class="note">${esc(p.why)}</div></td>`).join('')}</tr>`).join('')}</table></div>
+  ${L.length > S.p4.n ? `<button class="btn" data-act="p4More">Show more (${L.length - S.p4.n} left)</button>` : ''}${!L.length ? '<p><b>Every order has all four proofs.</b></p>' : ''}`;
+}
+const P4_CSS = `<style>.scrim.led .drawer{width:min(1000px,100%)}.ledsum{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-radius:12px;padding:12px 14px;font-size:16px}.ledsum.ok{background:var(--ok-soft);border:1.5px solid var(--ok)}.ledsum.bad{background:var(--bad-soft);border:1.5px solid var(--bad)}.ledt td.r{text-align:right;white-space:nowrap}
+.p4{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;font-weight:800;color:#fff}.p4.y{background:var(--ok)}.p4.n{background:var(--warn)}.p4.x{background:var(--bad)}
+.p4sum{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.p4sum div{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px}.p4sum b{display:block;font-size:20px}.p4sum span{font-weight:700}.p4sum em{display:block;color:var(--bad);font-style:normal;font-weight:700}@media(max-width:600px){.p4sum{grid-template-columns:1fr 1fr}}</style>`;
+function p4Re() { const d = document.querySelector('#layer .drawer'); if (d && S.p4.key) d.innerHTML = P4_CSS + p4HTML(S.p4.key); }
+Object.assign(ACT, { p4Open: el => { S.p4.key = el.dataset.k; S.p4.n = 200; layer(P4_CSS + p4HTML(el.dataset.k), 'led'); }, p4More: () => { S.p4.n += 500; p4Re(); } });
+document.addEventListener('change', e => { if (e.target && e.target.id === 'p4only') { S.p4.only = e.target.checked; S.p4.n = 200; p4Re(); } });
+{ const _wp315 = wsProof; wsProof = function (key) { const P = _wp315.apply(this, arguments); try { const R = proof4(key); if (R && R.n) P.push({ s: R.all === R.n ? 'y' : R.by.some(b => b.x) ? 'x' : 'n', t: `Orders with all four proofs (sold, paid, bought, delivered): ${R.all} of ${R.n}`, why: R.all === R.n ? '' : 'Open “Proof per order” to see what each order still needs' }); } catch (e) { } return P; }; }
+{ const _g315b = wsGlass; wsGlass = function (key) { const h = _g315b.apply(this, arguments); return h ? h.replace('<h3>How sure is this audit</h3>', `<div class="row between"><h3 style="margin:0">How sure is this audit</h3><button class="btn sm" data-act="p4Open" data-k="${esc(key)}">Proof per order</button></div>`) : h; }; }
+/* Month close: adjustments only with a reason (register), the maker is never the checker, unlocking needs a reason,
+   a closing day (cut-off) after which an open month is flagged. Nothing changes a locked month without showing it. */
+if (!K.adj) K.adj = {}; if (!KEYS.includes('adj')) KEYS.push('adj'); if (!SYNC_KEYS.includes('adj')) SYNC_KEYS.push('adj'); if (!MB_BACK.includes('adj')) MB_BACK.push('adj');
+const mcWho = () => { const r = K.prefs.viewAs || 'Owner'; return r === 'Owner' ? (K.prefs.owner || 'Owner') : r; };
+const mcIsOwner = () => (K.prefs.viewAs || 'Owner') === 'Owner';
+const mcList = key => ((K.adj || {})[key] || []);
+const mcOk = key => mcList(key).filter(x => x.kind !== 'unlock' && x.ok && !x.no);
+const mcSum = key => mcOk(key).reduce((a, x) => a + x.amt, 0);
+const mcCutDay = () => Math.min(28, Math.max(1, +(K.prefs.cutoffDay || 10)));
+const mcCutDate = m => AD.addMonths(m, 1) + '-' + String(mcCutDay()).padStart(2, '0');
+// approved adjustments are part of the profit (and so of the ledger, the report and the lock check)
+{ const _ga315 = getAudit; getAudit = function (id, m) { const A = _ga315.apply(this, arguments); if (A && A.sums && !A.error && A._adjDone !== true) { const s = mcSum(id + '|' + m); A._adjDone = true; A._adjSum = s; if (s) A.profit += s; } return A; }; }
+{ const _ww315 = wsWater; wsWater = function (key) { const W = _ww315.apply(this, arguments); if (!W || !W.A || !W.A._adjSum) return W; const s = W.A._adjSum, i = W.L.findIndex(x => /^Other/.test(x[1]));
+  if (i >= 0) { W.L[i][2] -= s; if (!W.L[i][2]) W.L.splice(i, 1); } W.L.push([s >= 0 ? 'in' : 'out', 'Adjustments (with reasons)', s]); return W; }; }
+{ const _lt315 = ledTypesFor; ledTypesFor = function (l) { return /^Adjustments/.test(l) ? ['madj'] : (r => r.includes('adj') ? r.concat('madj') : r)(_lt315.apply(this, arguments)); }; }
+LED_T.madj = ['Adjustment (reason given)', 'out'];
+{ const _ld315 = ledger; ledger = function (key) { const G = _ld315.apply(this, arguments); if (!G || !G.A._adjSum) return G;
+  const s = G.A._adjSum, gi = G.lines.findIndex(x => x.t === 'adj'); if (gi >= 0) { G.lines[gi].amt -= s; if (!G.lines[gi].amt) G.lines.splice(gi, 1); }
+  mcOk(key).forEach(x => G.lines.push({ t: 'madj', amt: x.amt, file: 'Adjustment register', tab: '', row: null, order: x.order || '', date: String(x.at).slice(0, 10), what: `${x.reason} · by ${x.by}, approved by ${x.ok.by}` }));
+  G.tot.adj = G.lines.filter(x => x.t === 'adj').reduce((a, x) => a + x.amt, 0); G.tot.madj = s; return G; }; }
+function mcHTML(key) {
+  const [id, m] = key.split('|'), lk = K.locks[key], L = mcList(key), cut = mcCutDate(m), today = new Date().toISOString().slice(0, 10), late = !lk && today > cut;
+  const wait = L.filter(x => x.kind !== 'unlock' && !x.ok && !x.no);
+  const st = lk ? `<span class="pill p-ok">Locked ${esc(String(lk.at).slice(0, 10))}</span> approved by ${esc(lk.approvedBy || lk.by || '')}${lk.prepared ? `, prepared by ${esc(lk.prepared.by)}` : ''}` : late ? `<span class="pill p-bad">Past the closing day (${esc(cut)})</span> please approve and lock` : `<span class="pill p-warn">Open</span> closing day ${esc(cut)}`;
+  return `<div class="mcbox"><div class="row between" style="flex-wrap:wrap;gap:8px"><div><b>Month close</b> · ${st}${wait.length ? ` · <span class="pill p-warn">${wait.length} adjustment${wait.length > 1 ? 's' : ''} waiting for a second person</span>` : ''}</div>
+  <div class="row" style="gap:6px"><button class="btn sm" data-act="mcAdd" data-k="${esc(key)}">Add an adjustment</button>${L.length ? `<button class="btn sm" data-act="mcList" data-k="${esc(key)}">Register (${L.length})</button>` : ''}</div></div></div>`;
+}
+function mcListHTML(key) {
+  const [id, m] = key.split('|'), L = mcList(key), me = mcWho();
+  return `<div class="row between"><h2 style="margin:0">Adjustment register</h2><button class="btn sm" data-act="close">Close</button></div><div class="note">${esc(acctById(id).name)} · ${esc(MLL(m))}. Every change by hand is written here with its reason. The person who makes a change cannot approve it.</div>
+  ${L.length ? `<table class="tbl"><tr><th>When</th><th>What</th><th class="r">Amount</th><th>Made by</th><th>Status</th></tr>${L.map(x => `<tr><td>${esc(String(x.at).slice(0, 16).replace('T', ' '))}</td><td>${x.kind === 'unlock' ? '<b>Unlocked</b>' : ''} ${esc(x.reason)}${x.afterLock ? ' <span class="pill p-warn">after lock</span>' : ''}${x.order ? `<div class="note">Order ${esc(x.order)}</div>` : ''}</td><td class="r">${x.kind === 'unlock' ? '' : wsN(x.amt)}</td><td>${esc(x.by)}</td>
+    <td>${x.kind === 'unlock' ? '<span class="pill">noted</span>' : x.no ? `<span class="pill p-bad">Turned down by ${esc(x.no.by)}</span>` : x.ok ? `<span class="pill p-ok">Approved by ${esc(x.ok.by)}</span>` : (x.by !== me && mcIsOwner() ? `<button class="btn sm pri" data-act="mcYes" data-k="${esc(key)}" data-i="${esc(x.id)}">Approve</button> <button class="btn sm" data-act="mcNo" data-k="${esc(key)}" data-i="${esc(x.id)}">Turn down</button>` : '<span class="pill p-warn">Waiting for a second person</span>')}</td></tr>`).join('')}</table>` : '<p>Nothing yet.</p>'}`;
+}
+function mcAddHTML(key) {
+  const [id, m] = key.split('|'), lk = K.locks[key];
+  return `<h2>Add an adjustment · ${esc(acctById(id).name)} · ${esc(MLL(m))}</h2>
+  <p class="note">Use this only for money that is not in any file (for example cash paid outside the marketplace, a correction from the accountant). ${K.prefs.mcSelf ? '' : 'It counts after a second person approves it (the Owner can approve changes made by others; the Owner’s own changes count at once).'}</p>
+  ${lk ? '<div class="check w">This month is locked. The change is written in the register and shows as “changed after lock” until the month is locked again. Nothing changes silently.</div>' : ''}
+  <div class="form"><label>Money <select class="in" id="mcDir"><option value="-1">Money out (lowers the profit)</option><option value="1">Money in (raises the profit)</option></select></label>
+  <label>Amount £<input class="in" id="mcAmt" inputmode="decimal" placeholder="e.g. 25.50"></label>
+  <label>Order number (if it is about one order)<input class="in" id="mcOrd" placeholder="optional"></label>
+  <label>Reason (required)<input class="in" id="mcWhy" placeholder="e.g. Cash refund to buyer paid by bank transfer"></label></div>
+  <div class="row"><button class="btn pri" data-act="mcSave" data-k="${esc(key)}">Save to the register</button><button class="btn" data-act="close">Cancel</button></div><div class="note" id="mcErr"></div>`;
+}
+const MC_CSS = '<style>.mcbox{border:1.5px solid var(--line);border-radius:14px;padding:12px 16px;margin:0 0 12px;background:var(--panel)}</style>';
+Object.assign(ACT, {
+  mcAdd: el => layer(mcAddHTML(el.dataset.k)),
+  mcList: el => { S.mcKey = el.dataset.k; layer(mcListHTML(el.dataset.k), 'led'); },
+  mcSave: async el => { const key = el.dataset.k, v = parseFloat(String($('#mcAmt').value).replace(/[£,\s]/g, '')), why = String($('#mcWhy').value || '').trim(), err = t => { $('#mcErr').textContent = t; };
+    if (!(v > 0)) return err('Type the amount (a number more than 0).'); if (why.length < 5) return err('Write the reason (at least a few words).');
+    const me = mcWho(), owner = mcIsOwner(), x = { id: Date.now().toString(36), kind: 'adj', amt: Math.round(v * 100) * (+$('#mcDir').value), reason: why, order: String($('#mcOrd').value || '').trim(), by: me, at: new Date().toISOString(), afterLock: !!K.locks[key], ok: owner || K.prefs.mcSelf ? { by: me, at: new Date().toISOString() } : null };
+    (K.adj[key] = K.adj[key] || []).push(x); await save('adj'); changeLog('adjustment', key, null, x.amt, why); invalidate(); closeLayer(); render(); toast(x.ok ? 'Saved and counted.' : 'Saved. It counts after the Owner approves it.'); },
+  mcYes: async el => { const x = mcList(el.dataset.k).find(y => y.id === el.dataset.i); if (!x || x.by === mcWho()) return toast('The person who made a change cannot approve it.'); x.ok = { by: mcWho(), at: new Date().toISOString() }; await save('adj'); changeLog('adjustment approved', el.dataset.k, null, x.amt, x.reason); invalidate(); render(); layer(mcListHTML(el.dataset.k), 'led'); },
+  mcNo: async el => { const x = mcList(el.dataset.k).find(y => y.id === el.dataset.i); if (!x) return; x.no = { by: mcWho(), at: new Date().toISOString() }; await save('adj'); changeLog('adjustment turned down', el.dataset.k, null, x.amt, x.reason); invalidate(); render(); layer(mcListHTML(el.dataset.k), 'led'); }
+});
+// unlocking asks for the reason and writes it in the register
+{ const _ul315 = ACT.unlock; ACT.unlock = function () { const key = S.acct + '|' + S.month; layer(`<h2>Unlock ${esc(acctById(S.acct).name)} · ${esc(MLL(S.month))}</h2><p class="note">Why must this month be opened again? The reason is kept in the register.</p><input class="in" id="ulWhy" style="width:100%" placeholder="e.g. a late refund came in"><div class="row"><button class="btn pri" data-act="ulGo">Unlock</button><button class="btn" data-act="close">Cancel</button></div><div class="note" id="ulErr"></div>`); ACT.ulGo = async () => { const why = String($('#ulWhy').value || '').trim(); if (why.length < 5) { $('#ulErr').textContent = 'Write the reason (at least a few words).'; return; } (K.adj[key] = K.adj[key] || []).push({ id: Date.now().toString(36), kind: 'unlock', amt: 0, reason: why, by: mcWho(), at: new Date().toISOString(), ok: { by: mcWho(), at: new Date().toISOString() } }); await save('adj'); closeLayer(); return _ul315.apply(this, []); }; }; }
+// the closing day: an open month after it is a point to look at
+{ const _an315 = anomalies; anomalies = function (a) { const out = _an315.apply(this, arguments); try { const today = new Date().toISOString().slice(0, 10); auditMonths().filter(m => { const A = getAudit(a.id, m); return A && A.sums && !A.error; }).map(m => ({ m })).forEach(({ m }) => { const k = a.id + '|' + m;
+  if (!K.locks[k] && today > mcCutDate(m)) (out[m] = out[m] || []).push({ s: 'warn', t: `Past the closing day (${mcCutDate(m)}): approve and lock ${MLL(m)}.` });
+  const w = mcList(k).filter(x => x.kind !== 'unlock' && !x.ok && !x.no); if (w.length) (out[m] = out[m] || []).push({ s: 'warn', t: `${w.length} adjustment${w.length > 1 ? 's' : ''} waiting for approval (${w.map(x => x.reason).join('; ').slice(0, 120)}).` }); }); } catch (e) { } return out; }; }
+{ const _g315c = wsGlass; wsGlass = function (key) { const h = _g315c.apply(this, arguments); return h ? MC_CSS + h + mcHTML(key) : h; }; }
+// Settings: the closing day and who may approve
+{ const _vset315 = V.settings; V.settings = () => _vset315() + (mcIsOwner() ? `<div class="card" id="mcCard"><h2>Month close</h2><div class="form"><label>Closing day (each month is closed by this day of the next month)<input class="in" id="mcCut" type="number" min="1" max="28" value="${mcCutDay()}"></label></div>
+  <label class="row" style="gap:8px"><input type="checkbox" id="mcSelf" ${K.prefs.mcSelf ? 'checked' : ''}> Changes by team members count at once (no second person)</label><p class="note">Every change by hand keeps its reason in the month's register. Unlocking a month asks for a reason too.</p></div>` : ''); }
+document.addEventListener('change', async e => { const t = e.target; if (!t) return; if (t.id === 'mcCut') { K.prefs.cutoffDay = Math.min(28, Math.max(1, +t.value || 10)); await save('prefs'); invalidate(); toast('Closing day saved.'); } if (t.id === 'mcSelf') { K.prefs.mcSelf = t.checked; await save('prefs'); toast('Saved.'); } });
+/* Team logins enforced by the server: the owner adds people by Google email with a role (partner may read everything,
+   VA / handler / investor may not open all the data); every call is written in an access log; alerts for refused sign-ins and new places. */
+SRV.team = null; SRV.acc = null;
+function teamCard() {
+  if (!(typeof IS_WEB !== 'undefined' && IS_WEB) || !mcIsOwner()) return '';
+  const T = SRV.team, A = SRV.acc, roleTxt = { partner: 'Partner – may read all data', va: 'VA – cannot open all data', handler: 'Handler – cannot open all data', investor: 'Investor – cannot open all data' };
+  const users = T ? (T.users.length ? `<table class="tbl"><tr><th>Google email</th><th>Name</th><th>Role</th><th>Accounts</th><th>Last seen</th><th></th></tr>${T.users.map(u => `<tr${+u.active ? '' : ' style="opacity:.55"'}><td>${esc(u.email)}</td><td>${esc(u.name || '')}</td><td>${esc(u.role)}</td><td>${esc((JSON.parse(u.accounts || '[]') || []).map(id => (acctById(id) || { name: id }).name).join(', ') || 'all')}</td><td>${esc(String(u.last_seen || '–').slice(0, 16).replace('T', ' '))}</td><td>${+u.active ? `<button class="btn sm" data-act="tmOff" data-e="${esc(u.email)}">Switch off</button>` : 'off'}</td></tr>`).join('')}</table>` : '<p class="note">Nobody added yet. Only you can use the server.</p>') +
+    `<div class="row" style="gap:6px;flex-wrap:wrap;margin-top:8px"><input class="in" id="tmEmail" placeholder="Google email" style="max-width:240px"><input class="in" id="tmName" placeholder="Name" style="max-width:160px"><select class="in" id="tmRole">${Object.entries(roleTxt).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select><button class="btn sm pri" data-act="tmAdd">Add</button></div>` : '';
+  const acc = A ? `${A.alerts.length ? `<div class="check b" style="margin-top:8px"><b>Alert:</b> ${A.alerts.map(esc).join(' · ')}</div>` : '<div class="check" style="margin-top:8px;background:var(--ok-soft)">No alerts in the last 24 hours.</div>'}
+    <p>Last 24 hours: <b>${A.people.length}</b> people / keys used the server from <b>${A.places}</b> place${A.places === 1 ? '' : 's'}; <b>${A.fails}</b> refused.</p>
+    <details><summary>Last 200 calls</summary><div style="overflow-x:auto"><table class="tbl"><tr><th>When (UTC)</th><th>Who</th><th>Role</th><th>From</th><th>What</th><th>Answer</th></tr>${A.last.map(x => `<tr><td>${esc(String(x.at).slice(0, 16).replace('T', ' '))}</td><td>${esc(x.who || '')}</td><td>${esc(x.role || '')}</td><td>${esc(x.ip || '')}</td><td>${esc(x.method + ' ' + x.route)}</td><td>${+x.status >= 400 ? `<span class="pill p-bad">${x.status}</span>` : `<span class="pill p-ok">${x.status}</span>`}</td></tr>`).join('')}</table></div></details>` : '';
+  return `<div class="card" id="teamCard"><h2>Team and access log (server)</h2><p class="note">The server checks every Google sign-in. Only people added here can use it; what they may do is decided by their role on the server, not by the browser.</p>
+  <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="tmLoad">Show the team</button><button class="btn sm" data-act="acLoad">Show the access log</button></div>${users}${acc}</div>`;
+}
+{ const _vset315e = V.settings; V.settings = () => { const h = _vset315e(); const i = h.indexOf('<div class="card" id="bkCard"'); return i > 0 ? h.slice(0, i) + teamCard() + h.slice(i) : h + teamCard(); }; }
+Object.assign(ACT, {
+  tmLoad: () => srvDo(async () => { SRV.team = await srvFetch('/users'); }),
+  acLoad: () => srvDo(async () => { SRV.acc = await srvFetch('/access'); }),
+  tmAdd: () => { const email = String($('#tmEmail').value || '').trim(), name = String($('#tmName').value || '').trim(), role = $('#tmRole').value; if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return toast('Type a full Google email address.');
+    return srvDo(async () => { await srvFetch('/users', { method: 'POST', body: JSON.stringify({ email, name, role }) }); SRV.team = await srvFetch('/users'); log('Server team: added ' + email + ' as ' + role); }, 'Added. They sign in with Google on the tool.'); },
+  tmOff: el => srvDo(async () => { await srvFetch('/users/' + encodeURIComponent(el.dataset.e), { method: 'DELETE' }); SRV.team = await srvFetch('/users'); log('Server team: switched off ' + el.dataset.e); }, 'Switched off.')
+});
+// alerts: once a day the owner's tool asks the server and shows any alert
+async function acAlertCheck() { try { if (!srvOwner() || !gwOk()) return; const last = +(K.prefs.acAt || 0); if (Date.now() - last < 6 * 3600e3) return; const A = await srvFetch('/access'); K.prefs.acAt = Date.now(); save('prefs'); SRV.acc = A; if (A.alerts && A.alerts.length) toast('Server alert: ' + A.alerts.join(' · ')); } catch (e) { } }
+setTimeout(acAlertCheck, 20000);
 </script>
 </body></html>

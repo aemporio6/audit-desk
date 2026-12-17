@@ -3,7 +3,7 @@
 set -u; cd "$(dirname "$0")/.."; T=$(mktemp -d); fails=0
 cat > "$T/config.php" <<PHP
 <?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
-  'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : null); },
+  'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : (\$t === 'va' ? ['email' => 'va@example.com', 'aud' => 'cid'] : (\$t === 'partner' ? ['email' => 'p@example.com', 'aud' => 'cid'] : null))); },
   'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count((array)(\$b['data'] ?? []))], 'error' => '']; },
   'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups'];
 PHP
@@ -63,6 +63,27 @@ ok "restore preview shows numbers first" "$(c -X POST -H 'Authorization: Bearer 
 ok "restore brings the day back" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/$D/restore)" '"accounts":3'
 ok "restore is logged" "$(c -H 'Authorization: Bearer good' ${B}log)" 'brought back the backup of'
 ok "no backup for a missing day" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/2001-01-01/restore)" 'no_backup'
+ok "owner: who am I" "$(c -H 'Authorization: Bearer good' ${B}me)" '"role":"owner"'
+ok "unknown Google account still refused" "$(c -H 'Authorization: Bearer va' ${B}me)" 'not_allowed'
+ok "add a VA" "$(c -X POST -H 'Authorization: Bearer good' -d '{"email":"VA@example.com","role":"va","accounts":["biz"],"name":"Waqas"}' ${B}users)" '"ok":true'
+ok "add a partner" "$(c -X POST -H 'Authorization: Bearer good' -d '{"email":"p@example.com","role":"partner"}' ${B}users)" '"ok":true'
+ok "wrong role refused" "$(c -X POST -H 'Authorization: Bearer good' -d '{"email":"z@example.com","role":"boss"}' ${B}users)" 'bad_role'
+ok "VA: who am I" "$(c -H 'Authorization: Bearer va' ${B}me)" '"role":"va"'
+ok "VA cannot read all the data" "$(c -H 'Authorization: Bearer va' ${B}state)" 'role_cannot_read'
+ok "VA cannot export" "$(c -H 'Authorization: Bearer va' ${B}export)" 'role_cannot_read'
+ok "VA cannot save" "$(c -X PUT -H 'Authorization: Bearer va' -d '{"data":{}}' ${B}state)" 'read_only'
+ok "VA cannot see backups" "$(c -H 'Authorization: Bearer va' ${B}backups)" 'owner_only'
+ok "VA cannot add people" "$(c -X POST -H 'Authorization: Bearer va' -d '{"email":"q@example.com","role":"va"}' ${B}users)" 'owner_only'
+ok "partner can read" "$(c -H 'Authorization: Bearer partner' ${B}state)" '"ok":true'
+ok "partner cannot save" "$(c -X PUT -H 'Authorization: Bearer partner' -d '{"data":{}}' ${B}state)" 'read_only'
+ok "team list" "$(c -H 'Authorization: Bearer good' ${B}users)" 'va@example.com'
+c -X DELETE -H 'Authorization: Bearer good' ${B}users/va%40example.com >/dev/null
+ok "switched-off VA refused" "$(c -H 'Authorization: Bearer va' ${B}me)" 'not_allowed'
+for i in 1 2 3 4 5; do c -H 'Authorization: Bearer bad' ${B}state >/dev/null; done
+ok "access log: refused sign-ins counted and alerted" "$(c -H 'Authorization: Bearer good' ${B}access)" 'refused sign-ins in the last 24 hours'
+ok "access log lists calls with who and answer" "$(c -H 'Authorization: Bearer good' ${B}access)" '"route":"/state","status":403'
+ok "a key sees only the access summary" "$(c -H "X-Api-Key: $W" ${B}access | grep -c '"last"' || true)" '^0'
+ok "partner cannot see the access log" "$(c -H 'Authorization: Bearer partner' ${B}access)" 'owner_only'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }

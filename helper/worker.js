@@ -82,6 +82,7 @@ const gbp = p => (p < 0 ? '-£' : '£') + (Math.abs(p || 0) / 100).toLocaleStrin
 async function morning(env, tok) {
   const st = JSON.parse(await env.AD.get('status') || 'null'), news = JSON.parse(await env.AD.get('news') || '[]'), bk = JSON.parse(await env.AD.get('bkSync') || 'null');
   let backups = null; try { backups = (await (await srv(env, 'backups')).json()).backups || []; } catch (e) { }
+  let access = null; try { access = await (await srv(env, 'access')).json(); } catch (e) { }
   const day = new Date().toISOString().slice(0, 10), L = [`Good morning. Audit Desk – ${day}`, ''];
   const board = (st && st.board) || [];
   if (board.length) { const bad = board.filter(b => b.bad), warn = board.filter(b => !b.bad && b.warn);
@@ -91,6 +92,7 @@ async function morning(env, tok) {
   if (st && st.missing && st.missing.length) { L.push(`FILES STILL MISSING (${st.month})`); st.missing.slice(0, 20).forEach(m => L.push(`• ${m.acct}: ${(m.need || []).join(', ')}`)); L.push(''); }
   const fresh = news.filter(n => Date.now() - Date.parse(n.at) < 26 * 3600e3); if (fresh.length) { L.push(`NEW FILES IN DRIVE: ${fresh.length} (they are read when you open the tool)`); L.push(''); }
   if (backups) { const nw = backups[backups.length - 1]; L.push(`BACKUPS: ${backups.length} kept, newest ${nw ? nw.date : 'none'}${bk ? `, Google Drive copy checked ${bk.at.slice(0, 10)}` : ''}`); L.push(''); }
+  if (access && access.ok) { L.push(access.alerts && access.alerts.length ? `⚠ SERVER ALERT: ${access.alerts.join(' · ')}` : `SERVER: no alerts (${access.fails || 0} refused sign-ins in 24 hours)`); L.push(''); }
   if (!board.length && !(st && st.missing && st.missing.length)) L.push('Open the tool once so it can send its latest numbers for this message.', '');
   L.push('Open Audit Desk: https://audit.moreorderz.com  (or https://aemporio6.github.io/audit-desk)');
   const bad = board.filter(b => b.bad).length;

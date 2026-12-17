@@ -7,7 +7,7 @@
 // Secrets never live here: the database password etc. are in ~/audit_desk/config.php (outside public_html).
 declare(strict_types=1);
 
-const AD_API_VERSION = '1.0.0';
+const AD_API_VERSION = '1.1.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
 const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
@@ -39,9 +39,11 @@ function ad_install(): array {
     "CREATE TABLE IF NOT EXISTS ad_change_log (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), action VARCHAR(40) NOT NULL, detail TEXT)$eng",
     "CREATE TABLE IF NOT EXISTS ad_api_keys (id $ai, name VARCHAR(120) NOT NULL, key_hash CHAR(64) NOT NULL, key_tail VARCHAR(8) NOT NULL, can_write TINYINT NOT NULL DEFAULT 0, active TINYINT NOT NULL DEFAULT 1, created_at VARCHAR(30) NOT NULL, created_by VARCHAR(190), last_used VARCHAR(30))$eng",
     "CREATE TABLE IF NOT EXISTS ad_settings (k VARCHAR(80) PRIMARY KEY, v TEXT)$eng",
+    "CREATE TABLE IF NOT EXISTS ad_users (email VARCHAR(190) PRIMARY KEY, name VARCHAR(120), role VARCHAR(20) NOT NULL, accounts TEXT, active TINYINT NOT NULL DEFAULT 1, added_at VARCHAR(30) NOT NULL, added_by VARCHAR(190), last_seen VARCHAR(30))$eng",
+    "CREATE TABLE IF NOT EXISTS ad_access (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), role VARCHAR(20), ip VARCHAR(64), method VARCHAR(8), route VARCHAR(80), status INT)$eng",
   ];
   foreach ($sql as $q) $db->exec($q);
-  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings']];
+  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function ad_log(string $who, string $action, $detail): void {
@@ -79,14 +81,17 @@ function ad_caller(bool $required = true): ?array {
   if (preg_match('/^Bearer\s+(.+)$/i', $auth, $m)) {
     $email = ad_google_email(trim($m[1]));
     $owners = array_map('strtolower', $c['owners'] ?? []);
-    if ($email && in_array($email, $owners, true)) return ['who' => $email, 'owner' => true, 'write' => true, 'key' => null];
+    if ($email && in_array($email, $owners, true)) return $GLOBALS['ad_who'] = ['who' => $email, 'owner' => true, 'write' => true, 'key' => null, 'role' => 'owner', 'read' => true, 'accounts' => []];
+    if ($email) { $u = ad_user($email); if ($u && (int)$u['active']) { ad_db()->prepare('UPDATE ad_users SET last_seen = ? WHERE email = ?')->execute([ad_now(), $email]); return $GLOBALS['ad_who'] = ['who' => $email, 'owner' => false, 'write' => false, 'key' => null, 'role' => $u['role'], 'read' => in_array($u['role'], AD_READ_ROLES, true), 'accounts' => json_decode((string)$u['accounts'], true) ?: []]; } }
+    $GLOBALS['ad_who'] = ['who' => $email ?: 'unknown Google account', 'role' => 'refused'];
     if ($required) ad_fail(403, 'not_allowed', 'This Google account may not use the Audit Desk server.');
     return null;
   }
   $key = ad_header('X-Api-Key');
   if ($key !== '') {
     $s = ad_db()->prepare('SELECT * FROM ad_api_keys WHERE key_hash = ? AND active = 1'); $s->execute([hash('sha256', $key)]); $r = $s->fetch();
-    if ($r) { ad_db()->prepare('UPDATE ad_api_keys SET last_used = ? WHERE id = ?')->execute([ad_now(), $r['id']]); return ['who' => 'key:' . $r['name'], 'owner' => false, 'write' => (bool)$r['can_write'], 'key' => (int)$r['id']]; }
+    if ($r) { ad_db()->prepare('UPDATE ad_api_keys SET last_used = ? WHERE id = ?')->execute([ad_now(), $r['id']]); return $GLOBALS['ad_who'] = ['who' => 'key:' . $r['name'], 'owner' => false, 'write' => (bool)$r['can_write'], 'key' => (int)$r['id'], 'role' => 'key', 'read' => true, 'accounts' => []]; }
+    $GLOBALS['ad_who'] = ['who' => 'wrong key …' . substr($key, -4), 'role' => 'refused'];
     if ($required) ad_fail(403, 'bad_key', 'This API key is wrong or switched off.');
     return null;
   }
@@ -94,6 +99,32 @@ function ad_caller(bool $required = true): ?array {
   return null;
 }
 function ad_need_owner(array $who): void { if (!$who['owner']) ad_fail(403, 'owner_only', 'Only the owner can do this.'); }
+// team on the server: the owner adds people by Google email; the server decides what each role may do
+const AD_ROLES = ['partner', 'va', 'investor', 'handler'];
+const AD_READ_ROLES = ['partner']; // may read all the data (it holds every account); others only see their own role
+function ad_user(string $email): ?array { try { $s = ad_db()->prepare('SELECT * FROM ad_users WHERE email = ?'); $s->execute([strtolower($email)]); $r = $s->fetch(); return $r ?: null; } catch (Throwable $e) { return null; } }
+function ad_need_read(array $who): void { if (empty($who['read'])) ad_fail(403, 'role_cannot_read', 'Your role may not open all the data. Ask the owner.'); }
+// access log: every call (not /health), who, from where, and the answer
+function ad_access_log(string $method, string $path): void {
+  register_shutdown_function(function () use ($method, $path) { try {
+    $w = $GLOBALS['ad_who'] ?? ['who' => 'not signed in', 'role' => 'none']; $code = http_response_code() ?: 200;
+    ad_db()->prepare('INSERT INTO ad_access (at, who, role, ip, method, route, status) VALUES (?,?,?,?,?,?,?)')->execute([ad_now(), substr((string)$w['who'], 0, 190), (string)($w['role'] ?? ''), substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64), $method, substr($path, 0, 80), (int)$code]);
+    if (random_int(1, 50) === 1) ad_db()->prepare('DELETE FROM ad_access WHERE at < ?')->execute([gmdate('Y-m-d\TH:i:s\Z', time() - 90 * 86400)]);
+  } catch (Throwable $e) { } });
+}
+function ad_access_summary(): array {
+  $since = gmdate('Y-m-d\TH:i:s\Z', time() - 86400); $db = ad_db();
+  $q = function (string $sql, array $a) use ($db) { $s = $db->prepare($sql); $s->execute($a); return $s->fetchAll(); };
+  $fails = $q('SELECT who, ip, route, status, at FROM ad_access WHERE at >= ? AND status IN (401, 403) ORDER BY id DESC LIMIT 50', [$since]);
+  $people = $q('SELECT who, role, COUNT(*) AS n, MAX(at) AS last FROM ad_access WHERE at >= ? AND status < 400 GROUP BY who, role ORDER BY last DESC', [$since]);
+  $ips = $q('SELECT DISTINCT ip FROM ad_access WHERE at >= ? AND status < 400', [$since]);
+  $alerts = []; if (count($fails) >= 5) $alerts[] = count($fails) . ' refused sign-ins in the last 24 hours';
+  $owners = array_map('strtolower', ad_config()['owners'] ?? []); $oldIps = array_column($q('SELECT DISTINCT ip FROM ad_access WHERE at < ? AND at >= ? AND who IN (' . implode(',', array_fill(0, max(1, count($owners)), '?')) . ') AND status < 400', array_merge([$since, gmdate('Y-m-d\TH:i:s\Z', time() - 30 * 86400)], $owners ?: ['-'])), 'ip');
+  $newOwnerIps = array_column($q('SELECT DISTINCT ip FROM ad_access WHERE at >= ? AND who IN (' . implode(',', array_fill(0, max(1, count($owners)), '?')) . ') AND status < 400', array_merge([$since], $owners ?: ['-'])), 'ip');
+  $fresh = $oldIps ? array_values(array_diff($newOwnerIps, $oldIps)) : [];
+  if ($fresh) $alerts[] = 'The owner account was used from a new place (' . implode(', ', $fresh) . ')';
+  return ['fails' => count($fails), 'failList' => $fails, 'people' => $people, 'places' => count($ips), 'alerts' => $alerts];
+}
 
 // ---------- the data ----------
 function ad_counts($data): array {
@@ -224,11 +255,12 @@ function ad_route(): void {
   $c = ad_config(); $origin = ad_header('Origin'); $allowed = $c['origins'] ?? ['https://audit.moreorderz.com', 'https://aemporio6.github.io'];
   if ($origin && in_array($origin, $allowed, true)) { header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Api-Key'); header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS'); }
   if ($method === 'OPTIONS') { http_response_code(204); exit; }
+  if ($path !== '/health') ad_access_log($method, $path);
 
   if ($path === '/health') { $s = null; try { $s = ad_state(); } catch (Throwable $e) { ad_fail(503, 'db', 'The database is not reachable.'); } ad_out(200, ['ok' => true, 'api' => AD_API_VERSION, 'has_data' => (bool)$s, 'version' => $s ? (int)$s['version'] : 0, 'saved_at' => $s['saved_at'] ?? null]); }
 
   if ($path === '/state' && $method === 'GET') {
-    $who = ad_caller(); $s = ad_state();
+    $who = ad_caller(); ad_need_read($who); $s = ad_state();
     if (!$s) ad_out(200, ['ok' => true, 'version' => 0, 'data' => null]);
     ad_out(200, ['ok' => true, 'version' => (int)$s['version'], 'encrypted' => (bool)$s['encrypted'], 'saved_at' => $s['saved_at'], 'saved_by' => $s['saved_by'], 'counts' => json_decode((string)$s['counts'], true), 'data' => $s['encrypted'] ? $s['data'] : ad_obj($s['data'])]);
   }
@@ -256,6 +288,28 @@ function ad_route(): void {
     $rows = ad_db()->query('SELECT at, who, action, detail FROM ad_change_log ORDER BY id DESC LIMIT 200')->fetchAll();
     ad_out(200, ['ok' => true, 'log' => $rows]);
   }
+  // ---- who am I, the team, the access log ----
+  if ($path === '/me' && $method === 'GET') { $who = ad_caller(); ad_out(200, ['ok' => true, 'who' => $who['who'], 'role' => $who['role'], 'owner' => $who['owner'], 'can_read' => !empty($who['read']), 'can_write' => !empty($who['write']), 'accounts' => $who['accounts'] ?? []]); }
+  if ($path === '/users' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'roles' => AD_ROLES, 'users' => ad_db()->query('SELECT email, name, role, accounts, active, added_at, added_by, last_seen FROM ad_users ORDER BY active DESC, email')->fetchAll()]); }
+  if ($path === '/users' && $method === 'POST') {
+    $who = ad_caller(); ad_need_owner($who); $b = ad_body(); $email = strtolower(trim((string)($b['email'] ?? ''))); $role = strtolower((string)($b['role'] ?? ''));
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) ad_fail(400, 'bad_email', 'Type a full Google email address.');
+    if (!in_array($role, AD_ROLES, true)) ad_fail(400, 'bad_role', 'Choose a role: ' . implode(', ', AD_ROLES) . '.');
+    if (in_array($email, array_map('strtolower', ad_config()['owners'] ?? []), true)) ad_fail(400, 'is_owner', 'This is the owner account.');
+    $acc = json_encode(array_values(array_map('strval', (array)($b['accounts'] ?? []))), AD_J); $name = substr(trim((string)($b['name'] ?? '')), 0, 120);
+    ad_db()->prepare('DELETE FROM ad_users WHERE email = ?')->execute([$email]);
+    ad_db()->prepare('INSERT INTO ad_users (email, name, role, accounts, active, added_at, added_by) VALUES (?,?,?,?,1,?,?)')->execute([$email, $name, $role, $acc, ad_now(), $who['who']]);
+    ad_log($who['who'], 'user_set', ['email' => $email, 'role' => $role]); ad_out(200, ['ok' => true]);
+  }
+  if (preg_match('#^/users/([^/]+)$#', $path, $m) && $method === 'DELETE') {
+    $who = ad_caller(); ad_need_owner($who); $email = strtolower(rawurldecode($m[1]));
+    ad_db()->prepare('UPDATE ad_users SET active = 0 WHERE email = ?')->execute([$email]); ad_log($who['who'], 'user_off', ['email' => $email]); ad_out(200, ['ok' => true]);
+  }
+  if ($path === '/access' && $method === 'GET') {
+    $who = ad_caller(); $sum = ad_access_summary();
+    if (!$who['owner']) { if (empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.'); ad_out(200, ['ok' => true, 'fails' => $sum['fails'], 'places' => $sum['places'], 'alerts' => $sum['alerts'], 'people' => count($sum['people'])]); }
+    ad_out(200, ['ok' => true] + $sum + ['last' => ad_db()->query('SELECT at, who, role, ip, method, route, status FROM ad_access ORDER BY id DESC LIMIT 200')->fetchAll()]);
+  }
   // ---- API keys (connections) ----
   if ($path === '/keys' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'keys' => ad_db()->query('SELECT id, name, key_tail, can_write, active, created_at, created_by, last_used FROM ad_api_keys ORDER BY id DESC')->fetchAll()]); }
   if ($path === '/keys' && $method === 'POST') {
@@ -272,7 +326,7 @@ function ad_route(): void {
   }
   // ---- export / import (for any connection, incl. MoreOrderz calling us) ----
   if ($path === '/export' && $method === 'GET') {
-    $who = ad_caller(); $s = ad_state(); ad_log($who['who'], 'export', ['version' => $s ? (int)$s['version'] : 0]);
+    $who = ad_caller(); ad_need_read($who); $s = ad_state(); ad_log($who['who'], 'export', ['version' => $s ? (int)$s['version'] : 0]);
     ad_out(200, ['ok' => true, 'source' => 'Audit Desk', 'api' => AD_API_VERSION, 'version' => $s ? (int)$s['version'] : 0, 'encrypted' => $s ? (bool)$s['encrypted'] : false, 'counts' => $s ? json_decode((string)$s['counts'], true) : [], 'data' => $s ? ($s['encrypted'] ? $s['data'] : ad_obj($s['data'])) : null]);
   }
   if ($path === '/import' && $method === 'POST') {
@@ -323,10 +377,10 @@ function ad_route(): void {
     ad_out(200, $res + ['counts' => $counts, 'message' => 'MoreOrderz data brought in (kept apart, nothing replaced).']);
   }
   // ---- backups ----
-  if ($path === '/backups' && $method === 'GET') { $who = ad_caller(); /* owner, or a key (the helper copies backups into Drive) */ ad_out(200, ['ok' => true, 'keep' => AD_KEEP + ['yearly' => 'for ever'], 'drill' => json_decode((string)ad_setting('backup_drill'), true), 'backups' => ad_backup_list()]); }
+  if ($path === '/backups' && $method === 'GET') { $who = ad_caller(); if (!$who['owner'] && empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.'); /* owner, or a key (the helper copies backups into Drive) */ ad_out(200, ['ok' => true, 'keep' => AD_KEEP + ['yearly' => 'for ever'], 'drill' => json_decode((string)ad_setting('backup_drill'), true), 'backups' => ad_backup_list()]); }
   if ($path === '/backups/now' && $method === 'POST') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ad_backup_make($who['who'])); }
   if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/file$#', $path, $m) && $method === 'GET') {
-    $who = ad_caller(); ad_log($who['who'], 'backup_read', ['date' => $m[1]]); $r = ad_backup_read($m[1]);
+    $who = ad_caller(); if (!$who['owner'] && empty($who['key'])) ad_fail(403, 'owner_only', 'Only the owner can do this.'); ad_log($who['who'], 'backup_read', ['date' => $m[1]]); $r = ad_backup_read($m[1]);
     header('Content-Type: application/gzip'); header('Content-Disposition: attachment; filename="Audit Desk backup ' . $m[1] . '.json.gz"'); header('Cache-Control: no-store'); readfile($r['file']); exit;
   }
   if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/restore$#', $path, $m) && $method === 'POST') {

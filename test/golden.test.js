@@ -64,6 +64,12 @@ const money = c => (c < 0 ? '-' : '') + '£' + (Math.abs(c) / 100).toFixed(2);
     ok(!got.errors.length, 'no errors inside the tool ' + got.errors.join(' | '));
   }
   }
+  // ledger: every account-month's lines give exactly the audit's numbers, and most lines point to a file row
+  const led = await pg.evaluate(() => grpKeys().map(k => { const G = ledger(k); return G ? { k, ok: G.ok, bad: G.checks.filter(c => !c.ok).map(c => c.k + ' ' + c.ledger + '/' + c.audit), n: G.lines.length, src: G.lines.filter(x => x.file).length } : { k, ok: false, bad: ['no ledger'], n: 0, src: 0 }; }));
+  ok(led.length && led.every(x => x.ok), `ledger gives the audit's numbers for ${led.length} account-months ${led.filter(x => !x.ok).map(x => x.k + ': ' + x.bad.join(', ')).join('; ')}`);
+  ok(led.every(x => x.src >= x.n * 0.9), 'ledger lines say which file they come from');
+  const p4 = await pg.evaluate(() => grpKeys().map(k => { const R = proof4(k), A = getAudit(...k.split('|')); return R && R.n === (A.orders || []).filter(o => A.kind === 'ebay' ? o.date && o.qty > 0 : !o.dup && o.gross > 0).length && R.list.every(x => x.p.length === 4); }));
+  ok(p4.length && p4.every(Boolean), 'four proofs worked out for every sold order');
   // new screens work on the same data, and checking the folder again never counts anything twice
   const more = await pg.evaluate(async () => { const w = ms => new Promise(r => setTimeout(r, ms)); const a = allAudits()[0].a; const p0 = acctFigures(a).total.profit, f0 = FILES.length;
     const out = {}; for (const v of ['control', 'home', 'review', 'settings', 'history']) { go(v); await w(300); out[v] = document.querySelector('#view').innerText.length; }

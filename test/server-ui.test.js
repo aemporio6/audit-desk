@@ -36,6 +36,9 @@ const php = spawn('php', ['-S', '127.0.0.1:' + PORT, '-t', root], { env: Object.
     const d = SRV.bk.backups[0].date; let written = null; GWDB.writeAll = async a => { written = a; };
     await ACT.bkBack({ dataset: { d } }); out.backAsk = /Press “Bring back”/.test(SRV.bkUi.msg); out.notYet = written === null;
     await ACT.bkBack({ dataset: { d } }); out.backDone = !!(written && written.acc);
+    go('settings'); await w(150); out.team = !!document.querySelector('#teamCard'); await ACT.tmLoad(); document.querySelector('#tmEmail').value = 'waqas@example.com'; document.querySelector('#tmRole').value = 'va'; await ACT.tmAdd(); out.teamAdded = /waqas@example.com/.test(document.querySelector('#teamCard').innerText);
+    await ACT.tmOff({ dataset: { e: 'waqas@example.com' } }); out.teamOff = SRV.team.users.some(u => u.email === 'waqas@example.com' && +u.active === 0);
+    await ACT.acLoad(); out.access = /Last 24 hours/.test(document.querySelector('#teamCard').innerText) && SRV.acc.last.length > 5;
     go('settings'); await w(150); out.morning = !!document.querySelector('#morningCard'); out.board = Array.isArray(morningBoard());
     out.errors = K.errors.filter(e => /server/.test(e.where)).map(e => e.m);
     return out; });
@@ -49,6 +52,7 @@ const php = spawn('php', ['-S', '127.0.0.1:' + PORT, '-t', root], { env: Object.
   ok(/Google Drive now has 1 backup /.test(r.bkDrive || '') && drive.n >= 2 && Object.values(drive.files).some(f => f.appProperties && f.appProperties.adBackup === '1' && !f.trashed), 'backup copied into the Drive folder');
   ok(!!r.found, 'a day can be found with the date box (' + r.found + ')');
   ok(r.backAsk && r.notYet && r.backDone, 'bring back shows the numbers first, then writes the day back');
+  ok(r.team && r.teamAdded && r.teamOff && r.access, 'team on the server: add, switch off, access log shown');
   ok(r.morning && r.board, 'Settings shows what works while the tool is closed; the morning board is built');
   ok(!r.errors.length && !errs.length, 'no errors ' + r.errors.concat(errs).join(' | '));
   console.log(F ? F + ' FAILED' : 'ALL SERVER-UI TESTS PASS'); process.exitCode = F ? 1 : 0;
