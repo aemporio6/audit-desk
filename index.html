@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.18.5';
+const APPV = '3.18.6';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6423,5 +6423,13 @@ Object.assign(ACT, {
   sepUndo: el => { if (K.prefs.sepShops) delete K.prefs.sepShops[el.dataset.p]; save('prefs'); changeLog('separate shops', el.dataset.p, 'yes', 'no', 'undone'); render(); },
   sepAll: () => { const F = fraudChecks().filter(f => f.pair && f.s === 'bad'); K.prefs.sepShops = K.prefs.sepShops || {}; F.forEach(f => { K.prefs.sepShops[f.pair] = { at: new Date().toISOString(), by: mcWho() }; }); save('prefs'); changeLog('separate shops', F.length + ' pairs', null, 'yes', 'marked by the owner'); render(); toast(F.length + ' marked as separate shops.'); }
 });
+
+/* v3.18.6 — one VA can look after many shops (accounts). A VA often keeps one sheet for all of them: the cost of an order
+   is found in any sheet of the same VA, by its order number (an order number belongs to one sale only). */
+function sameVaAccts(acctId) { const a = acctById(acctId); if (!a || !a.va) return []; const v = String(a.va).trim().toLowerCase(); return K.acc.filter(x => x.id !== acctId && x.va && String(x.va).trim().toLowerCase() === v).map(x => x.id); }
+{ const _cf3186 = costsFor; costsFor = function (acctId) { const C = _cf3186.apply(this, arguments); try { const others = sameVaAccts(acctId); if (!others.length) return C;
+    const rows = activeParts('va_sheet').filter(p => others.includes(p.acct)).flatMap(p => p.rows.map(r => Object.assign({ src: p._file.name, otherShop: p.acct }, r))); if (!rows.length) return C;
+    const extra = AD.buildCosts(rows, []); extra.byOrder.forEach((v, k) => { if (!C.byOrder.has(k)) C.byOrder.set(k, v); }); // the shop's own sheet always wins
+  } catch (e) { logErr(e, 'costs of the same VA'); } return C; }; }
 </script>
 </body></html>

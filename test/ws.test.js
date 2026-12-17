@@ -59,6 +59,12 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     out.crumbBack = !!q('[data-act="wsTab"][data-t="links"]');
     await ACT.wsReadSel(); await w(500);
     out.log = WS.log.map(x => x.st + ':' + x.name).slice(0, 20); out.logDone = WS.log.filter(x => x.st === 'done').length; out.liveShown = !!q('#wsLive');
+    { const k0 = wsKeys().find(k => getAudit(...k.split('|')).kind === 'ebay'), [gid, gm] = k0.split('|'), G = acctById(gid), A0 = getAudit(gid, gm), o = A0.orders.find(x => x.date && x.qty > 0 && x.cost == null);
+      if (o) { const keepVa = G.va; G.va = 'Test VA'; K.acc.push({ id: 'zshop2', name: 'Shop Two', Platform: 'eBay', aliases: [], va: 'test va', cf: {} });
+        const rec = { id: 'vatest', name: 'VA sheet of Test VA.csv', parts: [{ kind: 'va_sheet', acct: 'zshop2', sheet: 'Sheet1', rows: [{ order: o.order, cost: 1234, ae: '' }] }], status: 'ok', added: '2026-12-17' }; FILES.push(rec); invalidate();
+        const o2 = getAudit(gid, gm).orders.find(x => x.order === o.order); out.vaShops = !!(o2 && o2.cost === 1234 && o2.costSrc === 'VA sheet');
+        G.va = 'Someone else'; invalidate(); const o3 = getAudit(gid, gm).orders.find(x => x.order === o.order); out.vaShops2 = o3 && o3.cost == null;
+        FILES.splice(FILES.indexOf(rec), 1); K.acc.splice(K.acc.findIndex(x => x.id === 'zshop2'), 1); G.va = keepVa; invalidate(); } else out.vaShops = out.vaShops2 = 'no order without cost'; }
     { const W = wsWater(wsKeys()[0]); out.ebWater = W && W.L.reduce((x, r) => x + r[2], 0) === W.profit && qa('.wsglass').length > 0; }
     out.board = morningBoard();     out.cards = qa('.wsacard').length; out.tiles = qa('.wst').length; out.next = (q('.wsnext') || {}).innerText || '';
     out.open = []; for (const t of qa('.wst.click').slice(0, 6)) { ACT.wsTile(t); await w(120); const L = q('#layer'); out.open.push(t.dataset.t + ':' + (L ? L.innerText.length : 0)); closeLayer(); }
@@ -115,7 +121,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(r.view === 'home' && r.empty, 'Audit is the main screen and starts empty'); ok(r.focus && r.fbarHidden, 'filters are out of the way on the Audit screen'); ok(r.menuAudit, 'menu has Audit first and Dashboard');
   ok(r.rootRows >= 2 && r.listed >= 3, `Drive browser lists folders and files (${r.rootRows}, ${r.listed})`); ok(r.kept === 2 && r.basket === 2, `picks are kept when moving to another folder (${r.kept})`);
   ok(r.oneLink >= 3, 'one folder link opens the folder with its files ' + r.oneLink); ok(r.linksList && r.crumbBack, 'several links are listed; a file link is ticked at once; way back to Your links'); ok(r.liveShown && r.logDone >= 3, `the screen shows what happens per file (${r.logDone} done)`);
-  ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said'); ok(r.board.length >= 1 && r.board.every(b => b.acct && b.month && typeof b.profit === 'number'), 'morning message board: ' + JSON.stringify(r.board).slice(0, 120)); ok(r.ebWater, 'eBay: profit worked out step by step adds up');
+  ok(r.vaShops === true && r.vaShops2 === true, 'one VA with many shops: the cost is found in any sheet of the same VA (and not of another VA) ' + [r.vaShops, r.vaShops2]); ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said'); ok(r.board.length >= 1 && r.board.every(b => b.acct && b.month && typeof b.profit === 'number'), 'morning message board: ' + JSON.stringify(r.board).slice(0, 120)); ok(r.ebWater, 'eBay: profit worked out step by step adds up');
   ok(r.open.length >= 4 && r.open.every(x => +x.split(':')[1] > 40), 'every tile opens its details ' + r.open.join(' '));
   ok(r.split === 40, 'a share can be changed on the tile'); ok(r.leak === 0, 'a background read does not appear in the audit');
   ok(r.copySame, 'a second copy of the same sheet goes to the same account and is counted once'); ok(r.obAcct === 'OnBuy Test/OnBuy', 'OnBuy order sheet gets its own OnBuy account ' + r.obAcct);
