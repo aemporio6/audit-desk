@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.17.0';
+const APPV = '3.17.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6339,21 +6339,24 @@ ACT.errLoad = () => srvDo(async () => { SRV.errs = (await srvFetch('/errors')).e
 function fraudChecks() {
   const keys = grpKeys(), ae = {}, src = {}, ord = {}, out = [];
   keys.forEach(k => { const [id, m] = k.split('|'), A = getAudit(id, m), a = acctById(id); if (!A || !A.orders || A.error || !a) return;
-    A.orders.forEach(o => { if (o.dup) return; const where = { k, acct: a.name, month: m, order: o.order, amt: o.cost || 0 };
-      if (o.order) (ord[o.order] = ord[o.order] || []).push(where);
+    A.orders.forEach(o => { if (o.dup) return; const where = { k, acct: a.name, month: m, order: o.order, amt: o.cost || 0, sale: o.gross || 0 };
+      if (o.order && (o.gross > 0 || (A.kind === 'ebay' && o.date))) (ord[o.order] = ord[o.order] || []).push(where);
       if (A.kind === 'ebay') { if (o.date && o.cost != null) String(o.ae || '').split(/\s*\+\s*/).filter(x => /^\d{8,}$/.test(x)).forEach(x => (ae[x] = ae[x] || []).push(where)); }
       else if (o.gross > 0 && o.srcOrder && !/pending|n\/?a|^-+$/i.test(o.srcOrder)) { const s = String(o.srcOrder).replace(/\s+/g, ''); if ((s.match(/\d/g) || []).length >= 8) (src[s] = src[s] || []).push(where); } }); });
-  const many = (M, t, s, why) => Object.entries(M).filter(([, L]) => new Set(L.map(x => x.k + '#' + x.order)).size > 1).forEach(([id, L]) => out.push({ s, t, id, list: L, why, money: L.slice(1).reduce((a, x) => a + (x.amt || 0), 0) }));
+  // a supplier order on two DIFFERENT sales (the same sale written twice is the next check)
+  const many = (M, t, s, why) => Object.entries(M).filter(([, L]) => new Set(L.map(x => x.order)).size > 1).forEach(([id, L]) => out.push({ s, t, id, list: L, why, money: L.slice(1).reduce((a, x) => a + (x.amt || 0), 0) }));
   many(ae, 'One AliExpress order is the cost of more than one sale', 'bad', 'The same supplier order is paid once but counted as cost twice – profit is too low, or a cost was copied by hand.');
-  many(src, 'One supplier order number is written on more than one sale', 'bad', 'The same supplier order is on two rows – check that both items were really bought.');
-  Object.entries(ord).filter(([, L]) => new Set(L.map(x => x.k.split('|')[0])).size > 1).forEach(([id, L]) => out.push({ s: 'warn', t: 'One marketplace order number is in two accounts', id, list: L, why: 'The same order is counted in two accounts – one of them has the wrong file.', money: 0 }));
+  many(src, 'One supplier order number is written on more than one sale', 'bad', 'The same supplier order is on two different sales – check that both items were really bought.');
+  // the same sale in two places: grouped by the two places, so a copied tab or sheet shows as one line
+  const pairs = {}; Object.entries(ord).forEach(([o, L]) => { const P = [...new Map(L.map(x => [x.k, x])).values()]; if (P.length < 2) return; P.sort((x, y) => x.k.localeCompare(y.k)); for (let i = 1; i < P.length; i++) { const key = P[0].k + '>' + P[i].k, g = pairs[key] = pairs[key] || { a: P[0], b: P[i], n: 0, sale: 0, orders: [] }; g.n++; g.sale += P[i].sale; if (g.orders.length < 8) g.orders.push(o); } });
+  Object.values(pairs).sort((x, y) => y.n - x.n).forEach(g => out.push({ s: 'bad', t: 'The same sales are counted in two places', id: `${g.n} sale${g.n > 1 ? 's' : ''}`, list: [g.a, g.b], orders: g.orders, why: 'The same order numbers are in two accounts or months, so these sales are counted twice in the group totals. Usually one sheet or tab is a copy – remove the copy or put the file in the right account.', money: g.sale }));
   return out;
 }
 function fraudHTML(F) {
-  if (!F.length) return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p><span class="pill p-ok">✓ Clean</span> No supplier order is counted twice and no order is in two accounts (${grpKeys().length} account-months checked).</p></div>`;
+  if (!F.length) return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p><span class="pill p-ok">✓ Clean</span> No supplier order is counted twice and no sale is counted in two places (${grpKeys().length} account-months checked).</p></div>`;
   const by = {}; F.forEach(f => (by[f.t] = by[f.t] || []).push(f));
   return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p class="note">These show only when all accounts are looked at together.</p>${Object.entries(by).map(([t, L]) => `<div class="check ${L[0].s === 'bad' ? 'b' : 'w'}" style="margin:8px 0"><b>${esc(t)}: ${L.length}</b>${L[0].money != null && L.some(x => x.money) ? ` · counted twice ${wsN(L.reduce((a, x) => a + x.money, 0))}` : ''}<div class="note">${esc(L[0].why)}</div></div>
-    <div style="overflow-x:auto"><table class="tbl"><tr><th>Number</th><th>Where it is</th></tr>${L.slice(0, 50).map(f => `<tr><td>${esc(f.id)}</td><td>${f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))} · order ${esc(x.order)}${x.amt ? ' · ' + wsN(x.amt) : ''}`).join('<br>')}</td></tr>`).join('')}</table></div>${L.length > 50 ? `<p class="note">and ${L.length - 50} more</p>` : ''}`).join('')}</div>`;
+    <div style="overflow-x:auto"><table class="tbl"><tr><th>${L[0].orders ? 'How many' : 'Number'}</th><th>Where it is</th></tr>${L.slice(0, 50).map(f => `<tr><td>${esc(f.id)}</td><td>${f.orders ? f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))}`).join(' <b>and</b> ') + `<div class="note">e.g. ${esc(f.orders.join(', '))} · sales counted twice ${wsN(f.money)}</div>` : f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))} · order ${esc(x.order)}${x.amt ? ' · ' + wsN(x.amt) : ''}`).join('<br>')}</td></tr>`).join('')}</table></div>${L.length > 50 ? `<p class="note">and ${L.length - 50} more</p>` : ''}`).join('')}</div>`;
 }
 { const _vg317 = V.group; V.group = () => { const h = _vg317(); let F = []; try { F = fraudChecks(); } catch (e) { logErr(e, 'checks across accounts'); } return h + fraudHTML(F); }; }
 // the morning message also tells how many cross-account problems there are
