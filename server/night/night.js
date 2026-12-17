@@ -8,6 +8,8 @@
 //   node night.js                       → real run (settings in ~/audit_desk/night.json: { "api": "...", "key": "adk_..." })
 //   node night.js --fake-drive DIR --state FILE.json --out FILE.json   → test run with local files (no network)
 'use strict';
+// dates in Excel files are read in the owner's own time zone, exactly like the tool on his phone (Pakistan)
+process.env.TZ = process.env.AD_TZ || 'Asia/Karachi';
 const fs = require('fs'), path = require('path'), os = require('os');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const ROOT = process.env.AD_APP_DIR || path.resolve(__dirname, '..', '..');
