@@ -8,8 +8,9 @@
 //   node night.js                       → real run (settings in ~/audit_desk/night.json: { "api": "...", "key": "adk_..." })
 //   node night.js --fake-drive DIR --state FILE.json --out FILE.json   → test run with local files (no network)
 'use strict';
-// dates in Excel files are read in the owner's own time zone, exactly like the tool on his phone (Pakistan)
-process.env.TZ = process.env.AD_TZ || 'Asia/Karachi';
+// note: keep the server's own time zone (UTC). Checked 17-12 on real sheets: the tool on the phone (Pakistan) and the
+// server in UTC read Excel dates the same; forcing Asia/Karachi in Node moved some dates by a day.
+if (process.env.AD_TZ) process.env.TZ = process.env.AD_TZ;
 const fs = require('fs'), path = require('path'), os = require('os');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const ROOT = process.env.AD_APP_DIR || path.resolve(__dirname, '..', '..');
