@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.19.0';
+const APPV = '3.20.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6557,5 +6557,142 @@ document.addEventListener('change', e => { const t = e.target; if (!t) return;
   if (t.dataset && t.dataset.crf) { S.cr[t.dataset.crf] = t.value; S.cr.n = 25; render(); }
   if (t.dataset && t.dataset.cracc && t.value) { const act = t.value; t.value = ''; if (ACT[act]) ACT[act]({ dataset: { a: t.dataset.cracc } }); } });
 if (typeof GO_HELP !== 'undefined') GO_HELP.control = 'Control room: the whole business on one screen. 1 Overview · 2 To do · 3 Files missing · 4 Close months.';
+
+/* v3.20 — Guide on every screen ("the tool holds your hand"):
+   1) every page starts with a guide line: ⓘ what this page is for · how to use it (steps) · what needs fixing HERE (with a button);
+   2) every section heading has a round ⓘ: what it is · how to use it · watch out;
+   3) problems are shown where they belong (this account / this month / this page), not only in one big list. */
+const PAGE_GUIDE = {
+  home: { what: 'Your audit in 5 steps: bring the files → the tool reads them → fix the mistakes → approve and lock → share the report.', steps: ['Follow “Do this now” – it always shows the next job.', 'Tap a tile to open its rows.', 'Read “How the profit was worked out” – tap any line to see the file rows behind it.', 'When the month is clean, approve and lock it.'] },
+  ws: null,
+  dash: { what: 'Big numbers for the whole business: sales, profit and trends.', steps: ['Pick the month and account with the filters on top.', 'Tap a number to see what makes it.'] },
+  control: null, // the Control room has its own how-to at the top
+  group: { what: 'All companies and accounts for one month on one page, with totals, and checks that only show when all accounts are seen together.', steps: ['Pick the month.', 'Read the totals per company and the group total.', 'Look at “Checks across all accounts” at the bottom.', 'Press Report PDF to share it.'] },
+  accounts: { what: 'Every account (shop): its platform, VA, partners and shares, and its months.', steps: ['Check that each account has its VA and partners filled in.', 'Tap an account to open its months.', 'Add a new account with “Add new”.'] },
+  issues: { what: 'Every problem the audit found that is not fixed yet, biggest money first.', steps: ['Open an issue to see the order and the file rows.', 'Fix it or mark what was done – it closes and leaves the list.', 'Give issues to the VA with the WhatsApp text.'] },
+  refunds: { what: 'Money to get back: buyer refunds that should be claimed from the supplier, and supplier refunds still open.', steps: ['Open each line and claim it from AliExpress or the supplier.', 'It closes when the refund shows on the statement.'] },
+  aside: { what: 'Rows and files the tool kept to one side (not counted). Nothing is lost.', steps: ['Look at each row: if it belongs to the audit, put it back.', 'Leave it aside when it is really not needed.'] },
+  held: { what: 'Money the marketplace still holds and has not paid out yet.', steps: ['Check that held money is released in a later payout.', 'Ask the marketplace when money is held for too long.'] },
+  history: { what: 'Months older than two months, and every locked month.', steps: ['Open a month to see its audit as it was locked.', 'Lock old months that are still open.'] },
+  add: { what: 'Every file the tool read, and where it was placed (account and month).', steps: ['Add files or a Drive link with the big button.', 'Check files “placed by a best guess” – one look each.', 'A file in the wrong account? Open it and choose the right one.'] },
+  drive: { what: 'The Google Drive folders the tool reads by itself.', steps: ['Add each team folder once.', 'New files in these folders are read without you doing anything.'] },
+  review: { what: 'Files waiting for your choice before they count.', steps: ['Open each file and choose the account and month.', 'Press Save – the audit is worked out again at once.'] },
+  shares: { what: 'How the profit is split: Owner, VA, Investor and Handler shares per account.', steps: ['Check the share % of every account.', 'The partner statement uses these shares.'] },
+  expenses: { what: 'Costs that are not in the marketplace files (salaries, tools, rent…).', steps: ['Add each expense with its month and account.', 'They come off the profit in the reports.'] },
+  skus: { what: 'Profit per product (SKU).', steps: ['Sort by profit to see what makes and loses money.'] },
+  trend: { what: 'Month by month: is the business growing or shrinking?', steps: ['Compare months; tap a month to open it.'] },
+  health: { what: 'Warning signs per account and month (refund rate, fees, holds).', steps: ['Red lines need action; open them for the reason.'] },
+  stock: { what: 'Stock: what came in, what sold, what is left, and its value.', steps: ['Add stock in, count stock, and check what is left.'] },
+  register: { what: 'All dropdown lists of the tool (companies, people, platforms…).', steps: ['Add or rename values; every dropdown uses them.'] },
+  settings: { what: 'Connections and safety: Google Drive, your server, backups, team, night audit, morning email.', steps: ['Every card says if it is working (green) or needs you (yellow/red).', 'Press the button on a card to fix it.'] },
+  helpv: { what: 'How the tool works, in short.', steps: ['Read the part you need; every screen also has its own ⓘ.'] },
+  audit: { what: 'One account and one month: the full audit with every order, fee, cost and check.', steps: ['Read the checks at the top – red first.', 'Tap a number to see the rows behind it.', 'Fix, then approve and lock the month.'] }
+};
+// what needs fixing on THIS page (the same facts as the Control room, shown where they belong)
+function fixHere(view) {
+  const D = (() => { try { return crData(); } catch (e) { return null; } })(); if (!D) return null;
+  const todo = D.todo, red = L => L.filter(x => x.type !== 'warn').length;
+  if (view === 'audit' && S.acct && S.month) { const L = todo.filter(x => x.a.id === S.acct && x.m === S.month); if (!L.length) return { n: 0, t: 'Nothing to fix in this month.' }; return { n: L.length, bad: red(L), t: `${L.length} thing${L.length > 1 ? 's' : ''} to fix in this month${red(L) ? ` (${red(L)} red)` : ''}`, first: L[0], acct: S.acct }; }
+  if (view === 'accounts') { const noVa = K.acc.filter(a => !a.va && D.C.accts.some(x => x.id === a.id)).length; if (noVa) return { n: noVa, bad: 0, t: `${noVa} account${noVa > 1 ? 's have' : ' has'} no VA filled in – the tool needs it to find costs in the VA's sheets`, go: 'accounts' }; }
+  if (view === 'add' || view === 'review' || view === 'drive') { const n = D.na.length; if (n) return { n, bad: n, t: `${n} account-month${n > 1 ? 's' : ''} cannot be audited yet – a main report is missing`, tab: 'todo' }; const m = D.mf.length; if (m) return { n: m, bad: 0, t: `${m} report${m > 1 ? 's' : ''} still missing`, tab: 'missing' }; return { n: 0, t: 'No file is missing for the last 3 months.' }; }
+  if (view === 'group') { let F = []; try { F = fraudChecks().filter(f => f.s === 'bad'); } catch (e) { } return F.length ? { n: F.length, bad: F.length, t: `${F.length} point${F.length > 1 ? 's' : ''} across accounts – see the bottom of this page`, scroll: '#fraudCard' } : { n: 0, t: 'No problem across accounts.' }; }
+  if (view === 'history') { const n = D.ready.length; return n ? { n, bad: 0, t: `${n} month${n > 1 ? 's are' : ' is'} ready to lock`, tab: 'close' } : null; }
+  if (view === 'settings') { const L = []; try { if (typeof gwOk === 'function' && typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) L.push('Google sign-in'); if (typeof HK === 'function' && !HK()) L.push('Cloudflare helper'); } catch (e) { } return L.length ? { n: L.length, bad: L.length, t: 'Needs you: ' + L.join(', '), scroll: L[0] === 'Google sign-in' ? '#view' : '#morningCard' } : { n: 0, t: 'Connections look fine.' }; }
+  if (view === 'home' || view === 'dash' || view === 'issues') { const b = red(todo); return todo.length ? { n: todo.length, bad: b, t: `${todo.length} thing${todo.length > 1 ? 's' : ''} to fix across all accounts${b ? ` (${b} red)` : ''}`, tab: 'todo' } : { n: 0, t: 'Nothing to fix.' }; }
+  return null;
+}
+const SECTION_HELP = {
+  'How the profit was worked out': ['Sales minus fees, refunds, postage and cost of goods = profit, step by step.', 'Tap any line to see the file rows that make it, with a check that they add up.', 'An “Other” line means something outside the files (VAT, adjustments) – open it to see why.'],
+  'How sure is this audit': ['Which proofs the audit has: reports, statement, cost files.', 'Each grey or red line says which file would make it sure. “Proof per order” shows the 4 proofs for every order.', 'Profit is not final while orders have no proven cost.'],
+  'Month close': ['Closing a month = approving and locking its numbers.', '“Add an adjustment” only for money that is in no file, always with a reason.', 'A change by a team member counts only after the Owner approves it.'],
+  'Checks across all accounts': ['Problems that only show when all accounts are seen together.', 'Open each line; “Separate shops” if two shops really share order numbers.', 'A supplier order counted twice makes profit wrong.'],
+  'Night audit on the server': ['Every night your server reads Drive and audits all accounts, even when no device is on.', '“Show last night” shows the result; “Run it now” starts one.', 'Pictures and PDFs are still read on your device.'],
+  'Works while the tool is closed': ['What runs by itself: Drive backups and the 08:00 morning email.', 'Switch the morning email on or off here.', 'The helper must be linked to the server.'],
+  'Backups': ['A checked copy of all data every night, on the server and in Drive.', 'Find a day, download it or bring it back (numbers shown first).', 'Bringing back replaces today\'s data – it asks twice.'],
+  'Server & connections': ['Your own server keeps a second copy of the data with every version.', 'Versions: bring back an older version. API keys: for other tools.', 'Never share a key in a message.'],
+  'Team and access log': ['Who may use the server and what their role allows.', 'Add a person by Google email and role; switch off when they leave.', 'The access log shows refused sign-ins – an alert means look now.'],
+  'Audit Desk on your phone': ['Install the tool as an app on the phone.', 'Turn on notifications for new files.', ''],
+  'Group report': ['All accounts for one month with company and group totals.', 'Pick the month; tap a row for its audit; Report PDF to share.', 'Two accounts with the same sales are counted twice – see the checks below.'],
+  'Open issues': ['Every open problem, biggest money first.', 'Open one, fix it, mark what was done.', ''],
+  'Quick fixes': ['Orders without a cost, with the most likely answer.', '“Use it” sets the cost; you can take it back.', 'Check the suggestion before using it on big orders.'],
+  'Do these first': ['The most important problems, red first.', 'Open each line and fix it.', ''],
+  'Cannot audit yet': ['Accounts with files for a month but without the main report.', 'Put the missing report in the same Drive folder; the audit starts by itself.', ''],
+  'Files the tool placed by guess': ['Files placed in an account by a best guess.', 'One look each: right account and month? Then confirm.', 'A wrong account changes both accounts\' numbers.'],
+  'Files in the tool': ['Every file read, with its account and month.', 'Open a file to see its parts; move a part if it is in the wrong place.', ''],
+  'Folders the tool reads': ['Drive folders checked by themselves.', 'Add each team folder once; remove a folder you no longer use.', ''],
+  'Matches: payouts and the bank': ['Each payout from the marketplace matched to the bank / Wise statement.', 'Open a red one: the payout is not found in the bank.', 'Bring the statement of that month if it is missing.'],
+  'Payouts against the bank': ['Each payout matched to the statement.', 'Red = not found in the bank.', ''],
+  'Shares by person': ['Each person\'s share of the profit per account.', 'Check the % per account; the statement uses them.', ''],
+  'Profit split': ['How the profit of this account is split between people.', 'Change the % in Accounts.', ''],
+  'Still held by eBay': ['Money eBay has not paid out yet.', 'It should come in a later payout.', ''],
+  'VAT': ['VAT for HMRC worked out from the sales.', 'Check with the accountant before filing.', 'Estimate only.'],
+  'Steps for this audit': ['The steps to finish this audit, in order.', 'Do the first open step; it ticks when done.', ''],
+  'Four proofs for every order': ['Sold, paid, bought and delivered – each proven by a file.', 'Show only orders that miss a proof, then bring that file.', ''],
+  'Month-end summary': ['The month in a few numbers.', 'Share it with Report PDF.', ''],
+  'Expenses this month': ['Costs outside the marketplace files.', 'Add each with its account and month.', '']
+};
+const GUIDE_CSS = `<style>.gline{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1.5px solid var(--line);border-radius:12px;padding:8px 12px;margin:0 0 12px;background:var(--panel)}
+.gline .gw{flex:1;min-width:220px;font-size:14px}.gline .gfix{font-weight:700}.gline .gfix.bad{color:var(--bad)}.gline .gfix.ok{color:var(--ok)}
+.ib{all:unset;cursor:pointer;display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;border:1.5px solid currentColor;font:700 13px/1 serif;font-style:italic;opacity:.7;margin-left:8px;vertical-align:2px}.ib:hover,.ib:focus{opacity:1;outline:2px solid var(--ink)}
+.ghelp h3{margin:12px 0 4px;font-size:14px;text-transform:uppercase;letter-spacing:.04em;opacity:.75}.ghelp ol{padding-left:20px;margin:4px 0}.ghelp li{margin:4px 0}</style>`;
+function guideLine(view) {
+  const G = PAGE_GUIDE[view]; if (!G) return '';
+  const F = fixHere(view);
+  const fx = F ? (F.n ? `<span class="gfix ${F.bad ? 'bad' : ''}">⚑ ${esc(F.t)}</span> <button class="btn sm ${F.bad ? 'pri' : ''}" data-act="gFix" data-v="${esc(view)}">${F.go ? 'Show me' : F.scroll ? 'Show me' : F.first ? 'Open the first' : 'Open the list'}</button>` : `<span class="gfix ok">✓ ${esc(F.t)}</span>`) : '';
+  return GUIDE_CSS + `<div class="gline"><button class="ib" data-act="gPage" data-v="${esc(view)}" aria-label="About this page" title="About this page">i</button><span class="gw"><b>${esc(VIEW_NAME[view] || '')}:</b> ${esc(G.what)}</span>${fx}</div>`;
+}
+function sectionKey(t) { t = String(t || '').replace(/\s*\(.*$/, '').replace(/[·:].*$/, '').trim(); return Object.keys(SECTION_HELP).find(k => t.toLowerCase().startsWith(k.toLowerCase())); }
+function addSectionIcons(root) { (root || document).querySelectorAll('#view .card h2, #view .card h3, #view .wsglass h3, #layer h2').forEach(h => { if (h.querySelector('.ib')) return; const k = sectionKey(h.textContent); if (!k) return; const b = document.createElement('button'); b.className = 'ib'; b.textContent = 'i'; b.dataset.act = 'gSec'; b.dataset.k = k; b.setAttribute('aria-label', 'What is “' + k + '”?'); b.title = 'What is this?'; h.appendChild(b); }); }
+Object.assign(ACT, {
+  gPage: el => { const v = el.dataset.v, G = PAGE_GUIDE[v] || {}; const F = fixHere(v);
+    layer(`<div class="ghelp"><h2>${esc(VIEW_NAME[v] || 'This page')}</h2><h3>What it is</h3><p>${esc(G.what || '')}</p><h3>How to use it</h3><ol>${(G.steps || []).map(s => `<li>${esc(s)}</li>`).join('')}</ol>${F ? `<h3>Here, now</h3><p>${F.n ? '⚑ ' : '✓ '}${esc(F.t)}</p>` : ''}<p class="note">Every section has its own <b>ⓘ</b>. The “Next” bar at the top always shows the next job.</p><div class="row">${F && F.n ? `<button class="btn pri" data-act="gFix" data-v="${esc(v)}">Show me what to fix</button>` : ''}<button class="btn" data-act="close">Got it</button></div></div>`); },
+  gSec: el => { const k = el.dataset.k, H = SECTION_HELP[k] || []; layer(`<div class="ghelp"><h2>${esc(k)}</h2><h3>What it is</h3><p>${esc(H[0] || '')}</p>${H[1] ? `<h3>How to use it</h3><p>${esc(H[1])}</p>` : ''}${H[2] ? `<h3>Watch out</h3><p>${esc(H[2])}</p>` : ''}<div class="row"><button class="btn" data-act="close">Got it</button></div></div>`); },
+  gFix: el => { closeLayer(); const v = el.dataset.v, F = fixHere(v); if (!F) return;
+    if (F.scroll) { const t = document.querySelector(F.scroll); if (t) t.scrollIntoView({ behavior: 'smooth' }); return; }
+    if (F.go) { go(F.go); return; }
+    S.cr.tab = F.tab || 'todo'; S.cr.acct = F.acct || ''; S.cr.type = ''; S.cr.n = 25; go('control'); }
+});
+// put the guide line on every page and the ⓘ on every section, after each render
+{ const _r320 = render; render = function () { const r = _r320.apply(this, arguments); try { const v = S.view === 'ws' ? 'home' : S.view, view = document.querySelector('#view');
+    if (view && PAGE_GUIDE[v] && !view.querySelector('.gline')) { const crumb = view.querySelector('.crumbs, nav.crumbs, .crumb'); const html = guideLine(v); if (html) { const box = document.createElement('div'); box.innerHTML = html; const anchor = crumb ? crumb.nextSibling : view.firstChild; [...box.childNodes].forEach(n => view.insertBefore(n, anchor)); } }
+    addSectionIcons(); } catch (e) { logErr(e, 'guide'); } return r; }; }
+new MutationObserver(() => { clearTimeout(addSectionIcons._t); addSectionIcons._t = setTimeout(() => { try { addSectionIcons(); } catch (e) { } }, 80); }).observe(document.getElementById('layer') || document.body, { childList: true, subtree: true });
+// every button, dropdown and box says: what it does · if you do it · if you don't (hover, or Help mode on the phone)
+const HELPX = {
+  relock: ['Approves this month and locks its numbers.', 'The month is closed; any later change shows as “changed after lock”.', 'The month stays open and can change silently when files change.'],
+  unlock: ['Opens a locked month again (asks the reason).', 'You can change it; the reason is kept in the register.', 'The month stays closed.'],
+  mcAdd: ['Adds money that is in no file (cash refund, accountant correction).', 'Profit changes after approval; the reason is kept.', 'Money outside the files is missing from the profit.'],
+  mcSave: ['Saves the adjustment in the register.', 'It counts at once for the Owner, after approval for others.', 'Nothing changes.'],
+  mcYes: ['Approves a team member\'s adjustment.', 'It counts in the profit.', 'It waits and does not count.'],
+  mcNo: ['Turns the adjustment down.', 'It never counts; it stays in the register as turned down.', 'It keeps waiting.'],
+  ledOpen: ['Shows the file rows behind this number.', 'You see every row with file, tab and row number, and a check that they add up.', ''],
+  ledCsv: ['Downloads every line of this month as a spreadsheet file.', 'You can send it to the accountant.', ''],
+  p4Open: ['Shows the 4 proofs of every order: sold, paid, bought, delivered.', 'You see which file each order still needs.', ''],
+  sepOne: ['Says these two shops are separate shops.', 'They stop showing as a mistake; both stay in the totals. Undo any time.', 'They keep showing as “counted twice”.'],
+  sepAll: ['Says all these pairs are separate shops.', 'They stop showing as mistakes. Undo one by one.', 'They keep showing.'],
+  sepUndo: ['Takes back “separate shops”.', 'The pair shows as a mistake again.', ''],
+  sugUse: ['Uses the suggested cost for this order.', 'The profit is worked out again at once; you can take it back.', 'The order stays without cost and the profit is not final.'],
+  sugNo: ['Says this suggestion is wrong.', 'It is not suggested again.', ''],
+  crTab: ['Opens this part of the Control room.', '', ''],
+  crCopySum: ['Copies a short summary of all accounts.', 'Paste it in WhatsApp for the team.', ''],
+  crCopyTodo: ['Copies the to-do list as text.', 'Paste it in WhatsApp for the VA.', ''],
+  crCopyOne: ['Copies the message asking for this file.', 'Paste it in WhatsApp for the VA; when the file is in Drive it is read by itself.', 'The month stays unfinished.'],
+  missingCopy: ['Copies one message asking for all missing files.', 'Send it to the team; files in Drive are read by themselves.', 'The months stay unfinished.'],
+  crHelpOk: ['Keeps the how-to closed next time.', 'Open it again with ⓘ any time.', ''],
+  nightLoad: ['Shows the result of last night\'s server audit.', '', ''],
+  nightRun: ['Starts the server audit now (within 15 minutes).', 'Fresh numbers for all accounts in a few minutes.', 'It runs by itself at 01:15 anyway.'],
+  tmAdd: ['Gives this Google account access to the server with the chosen role.', 'They can sign in and use what their role allows.', 'They cannot use the server.'],
+  tmOff: ['Switches this person off.', 'They cannot use the server any more (kept in the log).', 'They keep their access.'],
+  acLoad: ['Shows who used the server, from where, and what was refused.', '', ''],
+  errLoad: ['Shows errors that happened inside the tool.', 'You can send them to Claude to fix.', ''],
+  phoneOn: ['Allows notifications on this phone.', 'The phone tells you when new files arrive in Drive.', 'You only get the morning email.'],
+  pwaInstall: ['Puts Audit Desk on the home screen as an app.', 'It opens full screen like an app.', 'You open it from the browser.'],
+  gPage: ['What this page is for and how to use it.', '', ''], gSec: ['What this part is, how to use it, and what to watch out for.', '', ''],
+  gFix: ['Takes you to what needs fixing here.', '', '']
+};
+const FIELDX = { mcAmt: 'Amount in pounds, e.g. 25.50. Money in raises the profit, money out lowers it.', mcWhy: 'Required. Write why – the reason is kept for ever in the register.', mcOrd: 'Optional. The order number this is about.', mcCut: 'The day of the next month by which a month must be locked. After it, open months are flagged.', tmEmail: 'Their Google email. They sign in with Google on the tool.', tmRole: 'Partner may read all data. VA, Handler and Investor cannot open all data or save.', ledQ: 'Type an order number, a file name or a word – the list shrinks as you type.', ledT: 'Show only one kind of line (sales, fees, cost…).' };
+{ const _hf320 = helpFor; helpFor = function (el) { try { if (el && el.dataset && el.dataset.act && HELPX[el.dataset.act]) { const [d, y, n] = HELPX[el.dataset.act]; return d + (y ? '\nIf you do it: ' + y : '') + (n ? '\nIf you don\'t: ' + n : ''); }
+  if (el && el.id && FIELDX[el.id]) return FIELDX[el.id]; if (el && el.dataset && el.dataset.crf) return el.dataset.crf === 'type' ? 'Show only one kind: mistakes, to check, or cannot audit.' : 'Show only one account.'; if (el && el.dataset && el.dataset.cracc) return 'Actions for this account: PDF report, partner statement, or the WhatsApp text for the partner.'; } catch (e) { } return _hf320.apply(this, arguments); }; }
+document.head.insertAdjacentHTML('beforeend', '<style>#helppop .hp-t{white-space:pre-line}</style>');
 </script>
 </body></html>
