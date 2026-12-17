@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.18.3';
+const APPV = '3.18.4';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6395,22 +6395,23 @@ setInterval(nightFilesKeep, 10 * 60e3); setTimeout(nightFilesKeep, 60e3);
 // (found 17-12: VA sheets picked by hand kept their old copy while the VA kept writing in them)
 async function pickedRefresh() {
   if (!DRV.mcp || (typeof AD_NIGHT !== 'undefined' && AD_NIGHT)) return 0; const seen = DRV.seen || {}; let n = 0;
-  const L = FILES.filter(f => f.driveId && !f._hist && !(f.driveId in seen) && f.type !== 'image' && f.type !== 'pdf');
+  // every Drive file the tool holds is checked (at most every 2 hours): some come from a search or a pick, not from a watched folder walk
+  if (!pickedRefresh.force && Date.now() - (pickedRefresh.last || 0) < 2 * 3600e3) return 0; pickedRefresh.last = Date.now(); pickedRefresh.force = false;
+  const L = FILES.filter(f => f.driveId && !f._hist && f.type !== 'image' && f.type !== 'pdf');
   for (const old of L) {
     try { const meta = pay(await gcall('get_file_metadata', { fileId: old.driveId, excludeContentSnippets: true })); if (!meta || !meta.modifiedTime) continue;
-      const was = old.driveModified || old.added || ''; if (!old.driveModified) { old.driveModified = meta.modifiedTime; if (Date.parse(meta.modifiedTime) <= Date.parse(old.added || 0)) { DB.put('files', old.id, old).catch(() => { }); continue; } }
-      if (Date.parse(meta.modifiedTime) <= Date.parse(was)) continue;
+      const was = old.driveModified || seen[old.driveId] || old.added || ''; if (Date.parse(meta.modifiedTime) <= Date.parse(was)) { if (!old.driveModified) { old.driveModified = meta.modifiedTime; DB.put('files', old.id, old).catch(() => { }); } continue; }
       const ex = GEXPORT[meta.mimeType]; const r = await gcall('download_file_content', ex ? { fileId: old.driveId, exportMimeType: ex[0] } : { fileId: old.driveId }); const b64 = findB64(pay(r)) || findB64(r); if (!b64) continue;
       const bytes = b64ToBytes(b64); if (AD.hash(bytes) === old.id) { old.driveModified = meta.modifiedTime; DB.put('files', old.id, old).catch(() => { }); continue; }
       const picks = old.parts.filter(p => p.placedBy === 'your choice' && p.acct).map(p => ({ sheet: p.sheet, kind: p.kind, acct: p.acct, month: p.month }));
       FILES.splice(FILES.indexOf(old), 1); await DB.del('files', old.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; }));
       const res = await intake(new File([bytes], old.name, { type: (ex && ex[0]) || meta.mimeType || '' }), old.hint || {}, old.path || '');
-      if (res && res.rec) { const rec = res.rec; rec.driveId = old.driveId; rec.driveUrl = old.driveUrl || ''; rec.driveModified = meta.modifiedTime;
+      if (res && res.rec) { const rec = res.rec; rec.driveId = old.driveId; rec.driveUrl = old.driveUrl || ''; rec.driveModified = meta.modifiedTime; seen[old.driveId] = meta.modifiedTime;
         rec.parts.forEach(p => { const c = picks.find(q => q.sheet === p.sheet && q.kind === p.kind); if (c) { p.acct = c.acct; if (c.month) p.month = c.month; p.waiting = false; p.placedBy = 'your choice'; } }); await DB.put('files', rec.id, rec).catch(() => { }); n++; log('Read again (changed in Drive): ' + old.name); }
     } catch (e) { logErr(e, 'drive file ' + old.name); } }
-  if (n) { invalidate(); safeRender(); toast(`${n} file${n > 1 ? 's' : ''} changed in Google Drive – read again.`); }
+  if (n) { DB.put('kv', 'driveSeen', seen).catch(() => { }); invalidate(); safeRender(); toast(`${n} file${n > 1 ? 's' : ''} changed in Google Drive – read again.`); }
   return n;
 }
-{ const _ds3183 = driveSync; driveSync = async function () { const r = await _ds3183.apply(this, arguments); try { await pickedRefresh(); } catch (e) { logErr(e, 'picked refresh'); } return r; }; }
+{ const _ds3183 = driveSync; driveSync = async function (manual) { if (manual) pickedRefresh.force = true; const r = await _ds3183.apply(this, arguments); try { await pickedRefresh(); } catch (e) { logErr(e, 'picked refresh'); } return r; }; }
 </script>
 </body></html>
