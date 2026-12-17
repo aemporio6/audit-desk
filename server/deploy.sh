@@ -6,8 +6,10 @@ R="$HOME/audit_desk/repo"
 W="$HOME/domains/audit.moreorderz.com/public_html"
 [ -d "$R/.git" ] || git clone -q --depth 1 https://github.com/aemporio6/audit-desk.git "$R"
 cd "$R"
-git fetch -q --depth 1 origin main
-git reset -q --hard origin/main
+if [ -z "${AD_REEXEC:-}" ]; then
+  git fetch -q --depth 1 origin main
+  git reset -q --hard origin/main
+fi
 # run the NEW copy of this script (a changed deploy script must take effect in the same run)
 [ -z "${AD_REEXEC:-}" ] && AD_REEXEC=1 exec sh "$R/server/deploy.sh"
 mkdir -p "$W/ocr"
