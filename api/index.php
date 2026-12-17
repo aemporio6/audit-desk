@@ -97,11 +97,13 @@ function ad_need_owner(array $who): void { if (!$who['owner']) ad_fail(403, 'own
 function ad_counts($data): array {
   // counts of the main parts of the tool's data (for "before / after" checks); encrypted data is counted by size only
   if (!is_array($data)) return [];
+  // the tool keeps each part as {data: ..., at, by}: count what is inside "data"
+  $inner = fn($v) => (is_array($v) && array_key_exists('data', $v) && count($v) <= 4) ? $v['data'] : $v;
   $n = fn($v) => is_array($v) ? count($v) : ($v === null ? 0 : 1);
   $out = [];
-  foreach ($data as $k => $v) $out[$k] = $n($v);
-  if (isset($data['acc']) && is_array($data['acc'])) $out['accounts'] = count($data['acc']);
-  if (isset($data['locks']) && is_array($data['locks'])) $out['locked_months'] = count($data['locks']);
+  foreach ($data as $k => $v) $out[$k] = $n($inner($v));
+  if (isset($data['acc'])) $out['accounts'] = $n($inner($data['acc']));
+  if (isset($data['locks'])) $out['locked_months'] = $n($inner($data['locks']));
   return $out;
 }
 function ad_state(): ?array { $r = ad_db()->query('SELECT * FROM ad_state WHERE id = 1')->fetch(); return $r ?: null; }
