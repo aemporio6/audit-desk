@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.13.0';
+const APPV = '3.14.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6034,5 +6034,52 @@ Object.assign(ACT, {
   morningTest: async () => { SRV.mUi = 'Sending…'; render(); try { await helperSync(true); const r = await helperCall('/morning', {}); SRV.mUi = r && r.ok ? `Sent to ${esc(GW.email || 'your email')}. Look in your inbox.` : 'The helper could not send it. Press “Connect for good” again in Stay connected.'; } catch (e) { SRV.mUi = esc(e.message); } render(); },
   helperLinkNow: async () => { SRV.mUi = 'Linking…'; render(); try { const ok = await helperServerLink(true); if (ok) { const r = await helperCall('/backup-sync', {}); SRV.mUi = r && !r.error ? `Linked. Google Drive backups checked now: ${r.added} added, ${r.removed} removed.` : `Linked. Drive copy: ${esc((r && r.error) || 'will run tonight')}.`; } else SRV.mUi = 'The helper did not take the key. It may need the new version (being installed).'; } catch (e) { SRV.mUi = esc(e.message); } render(); }
 });
+
+/* v3.14 — Group report: every company and account on one page for a month (sales → fees → cost → profit → shares → left), company totals, group total, status; PDF. */
+S.grp = S.grp || { m: '' };
+function grpKeys() {
+  const K2 = new Set();
+  try { reviewModel._all = true; reviewModel().rows.forEach(r => K2.add(r.a.id + '|' + r.m)); } catch (e) { } finally { reviewModel._all = false; }
+  try { activeParts('mkt_orders').forEach(p => { if (p.acct && p.month && acctById(p.acct)) K2.add(p.acct + '|' + p.month); }); } catch (e) { }
+  return [...K2];
+}
+function grpModel(m) {
+  const keys = grpKeys(), months = [...new Set(keys.map(k => k.split('|')[1]))].sort().reverse(); const month = m && months.includes(m) ? m : months[0];
+  const rows = []; keys.filter(k => k.endsWith('|' + month)).forEach(k => { let W = null; try { W = wsWater(k); } catch (e) { } if (!W) return; const s = wsStat(k);
+    const fees = W.L.filter(x => x[0] === 'out' && !/cost of goods/i.test(x[1])).reduce((a, x) => a + x[2], 0), cost = W.L.filter(x => /cost of goods/i.test(x[1])).reduce((a, x) => a + x[2], 0);
+    rows.push({ key: k, a: W.a, company: W.a.Company || W.a.name, sales: W.gross, fees, cost, profit: W.profit, shares: W.shares.reduce((a, x) => a + x[1], 0), left: W.shares.length ? W.left : W.profit, bad: s.bad || 0, warn: s.warn || 0, lock: !!K.locks[k] }); });
+  const by = {}; rows.forEach(r => { (by[r.company] = by[r.company] || []).push(r); });
+  const sum = L => L.reduce((t, r) => { ['sales', 'fees', 'cost', 'profit', 'shares', 'left'].forEach(f => t[f] += r[f]); t.bad += r.bad; t.warn += r.warn; t.lock += r.lock ? 1 : 0; return t; }, { sales: 0, fees: 0, cost: 0, profit: 0, shares: 0, left: 0, bad: 0, warn: 0, lock: 0 });
+  return { months, month, rows, companies: Object.keys(by).sort().map(c => ({ name: c, rows: by[c].sort((x, y) => x.a.name.localeCompare(y.a.name)), t: sum(by[c]) })), T: sum(rows) };
+}
+const grpStatus = r => r.lock ? '<span class="pill p-ok">Locked</span>' : r.bad ? `<span class="pill p-bad">${r.bad} mistake${r.bad > 1 ? 's' : ''}</span>` : r.warn ? `<span class="pill p-warn">${r.warn} to check</span>` : '<span class="pill p-ok">Clean</span>';
+function grpTable(G, forPdf) {
+  const cell = v => `<td class="r">${wsN(v)}</td>`;
+  const head = `<tr><th>Account</th><th class="r">Sales</th><th class="r">Fees &amp; refunds</th><th class="r">Cost of goods</th><th class="r">Profit</th><th class="r">Shares</th><th class="r">Left for the business</th>${forPdf ? '' : '<th>Status</th>'}</tr>`;
+  return `<table class="${forPdf ? '' : 'tbl grpt'}">${head}${G.companies.map(c => `<tr class="grpc"><td colspan="${forPdf ? 7 : 8}"><b>${esc(c.name)}</b></td></tr>${c.rows.map(r => `<tr${forPdf ? '' : ` data-act="grpOpen" data-k="${esc(r.key)}" role="button" tabindex="0"`}><td>${esc(r.a.name)} <span class="note">${esc(r.a.Platform || 'eBay')}</span></td>${cell(r.sales)}${cell(r.fees)}${cell(r.cost)}<td class="r"><b>${wsN(r.profit)}</b></td>${cell(-r.shares)}${cell(r.left)}${forPdf ? '' : `<td>${grpStatus(r)}</td>`}</tr>`).join('')}${c.rows.length > 1 ? `<tr class="b"><td>${esc(c.name)} total</td>${cell(c.t.sales)}${cell(c.t.fees)}${cell(c.t.cost)}${cell(c.t.profit)}${cell(-c.t.shares)}${cell(c.t.left)}${forPdf ? '' : '<td></td>'}</tr>` : ''}`).join('')}
+  <tr class="b grpT"><td>Group total</td>${cell(G.T.sales)}${cell(G.T.fees)}${cell(G.T.cost)}${cell(G.T.profit)}${cell(-G.T.shares)}${cell(G.T.left)}${forPdf ? '' : '<td></td>'}</tr></table>`;
+}
+V.group = () => {
+  const G = grpModel(S.grp.m); if (!G.month) return `<h1>Group report</h1><div class="card"><p>No audits yet. Start on the Audit screen.</p></div>`;
+  const margin = G.T.sales ? Math.round(1000 * G.T.profit / G.T.sales) / 10 : 0;
+  return WS_CSS + `<style>.grpt tr[data-act]{cursor:pointer}.grpt tr[data-act]:hover td{background:var(--soft)}.grpt tr.grpc td{background:var(--accent-soft);padding-top:10px}.grpt tr.grpT td{background:var(--ok-soft);font-size:16px}</style>
+  <div class="wshero"><div><h1>Group report</h1><p class="sub">Every company and account for one month, on one page. Tap an account to open its audit.</p></div>
+  <div class="row" style="gap:6px;flex-wrap:wrap"><label class="note" for="grpM">Month</label><select class="in" id="grpM" data-act="grpMonth">${G.months.map(m => `<option value="${esc(m)}" ${m === G.month ? 'selected' : ''}>${esc(MLL(m))}</option>`).join('')}</select><button class="btn pri" data-act="grpPdf">Report PDF</button></div></div>
+  <div class="card"><div class="wssum">${[['Sales', wsN(G.T.sales)], ['Profit', wsN(G.T.profit)], ['Margin', margin + '%'], ['Shares paid out', wsN(G.T.shares)], ['Left for the business', wsN(G.T.left)], ['Accounts', G.rows.length], ['Locked', `${G.T.lock} of ${G.rows.length}`], ['Mistakes', G.T.bad]].map(([k, v]) => `<div><span>${k}</span><b>${esc(String(v))}</b></div>`).join('')}</div></div>
+  <div class="card"><div style="overflow-x:auto">${grpTable(G)}</div><p class="note" style="margin-top:8px">Each line is that account's own audit for ${esc(MLL(G.month))} (the same numbers as its “How the profit was worked out”). Accounts without an audit for this month are not shown.</p></div>`;
+};
+Object.assign(ACT, {
+  grpMonth: el => { S.grp.m = el.value; render(); },
+  grpOpen: el => { const [id, m] = el.dataset.k.split('|'); WS.open[id] = m; WS.ids = WS.ids || new Set(); go('home'); setTimeout(() => { const c = [...document.querySelectorAll('.wsacard')].find(x => x.querySelector(`[data-k^="${CSS.escape(id)}|"]`)); if (c) c.scrollIntoView(); else { S.acct = id; S.month = m; go('audit'); } }, 80); },
+  grpPdf: () => { const G = grpModel(S.grp.m); if (!G.month) return; const h = `<div class="rpthead"><span class="lg">${LOGO_SVG}</span><div><div class="rpttitle">Group report · ${esc(MLL(G.month))}</div><div class="note">${G.rows.length} accounts · ${esc(stamp())}</div></div></div>
+    <div class="rptv ${G.T.bad ? 'bad' : 'ok'}"><b>${G.T.bad ? `${G.T.bad} mistake${G.T.bad > 1 ? 's' : ''} still open in this month.` : 'No open mistakes in this month.'} ${G.T.lock} of ${G.rows.length} accounts locked.</b></div>
+    <div class="tiles"><div><span>Sales</span><b>${wsN(G.T.sales)}</b></div><div><span>Profit</span><b>${wsN(G.T.profit)}</b></div><div><span>Shares</span><b>${wsN(G.T.shares)}</b></div><div><span>Left for the business</span><b>${wsN(G.T.left)}</b></div></div>
+    ${grpTable(G, true)}<div class="sm">Each line is that account's own audit (sales − fees and refunds − cost of goods = profit; shares as set per account). Not audited accounts are not included.</div>`;
+    printReportFrame(`<!doctype html><html><head><meta charset="utf-8"><title>${esc('Group report ' + MLL(G.month))}</title><style>${RPT_CSS}</style></head><body><div class="rptbody">${h}</div></body></html>`); }
+});
+document.addEventListener('change', e => { const t = e.target; if (t && t.id === 'grpM') ACT.grpMonth(t); });
+{ const g = GROUPS.find(g => g[0] === 'g_audit'); if (g && !g[3].some(x => x[0] === 'group')) g[3].splice(1, 0, ['group', 'Group report']); VIEW_NAME.group = 'Group report'; }
+// the helper keeps only one server key: older ones are switched off when it is linked again
+{ const _hsl314 = helperServerLink; helperServerLink = async function (force) { const r = await _hsl314.apply(this, arguments); if (r && force) { try { const L = (await srvFetch('/keys')).keys.filter(k => /Cloudflare helper/.test(k.name) && +k.active); for (const k of L.slice(1)) await srvFetch('/keys/' + k.id, { method: 'DELETE' }); } catch (e) { } } return r; }; }
 </script>
 </body></html>
