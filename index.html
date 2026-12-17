@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.18.4';
+const APPV = '3.18.5';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6349,14 +6349,17 @@ function fraudChecks() {
   many(src, 'One supplier order number is written on more than one sale', 'bad', 'The same supplier order is on two different sales – check that both items were really bought.');
   // the same sale in two places: grouped by the two places, so a copied tab or sheet shows as one line
   const pairs = {}; Object.entries(ord).forEach(([o, L]) => { const P = [...new Map(L.map(x => [x.k, x])).values()]; if (P.length < 2) return; P.sort((x, y) => x.k.localeCompare(y.k)); for (let i = 1; i < P.length; i++) { const key = P[0].k + '>' + P[i].k, g = pairs[key] = pairs[key] || { a: P[0], b: P[i], n: 0, sale: 0, orders: [] }; g.n++; g.sale += P[i].sale; if (g.orders.length < 8) g.orders.push(o); } });
-  Object.values(pairs).sort((x, y) => y.n - x.n).forEach(g => out.push({ s: 'bad', t: 'The same sales are counted in two places', id: `${g.n} sale${g.n > 1 ? 's' : ''}`, list: [g.a, g.b], orders: g.orders, why: 'The same order numbers are in two accounts or months, so these sales are counted twice in the group totals. Usually one sheet or tab is a copy – remove the copy or put the file in the right account.', money: g.sale }));
+  const sep = K.prefs.sepShops || {};
+  Object.values(pairs).sort((x, y) => y.n - x.n).forEach(g => { const pair = g.a.k + '>' + g.b.k, okd = sep[pair];
+    out.push(okd ? { s: 'ok', pair, t: 'Same order numbers in two shops – you said they are separate shops', id: `${g.n} sale${g.n > 1 ? 's' : ''}`, list: [g.a, g.b], orders: g.orders, why: `Marked by ${okd.by || 'you'} on ${String(okd.at || '').slice(0, 10)}. Both shops are counted in the group totals.`, money: g.sale }
+      : { s: 'bad', pair, t: 'The same sales are counted in two places', id: `${g.n} sale${g.n > 1 ? 's' : ''}`, list: [g.a, g.b], orders: g.orders, why: 'The same order numbers are in two accounts or months, so these sales are counted twice in the group totals. Usually one sheet or tab is a copy – remove the copy or put the file in the right account. If they really are two separate shops, press “Separate shops”.', money: g.sale }); });
   return out;
 }
 function fraudHTML(F) {
   if (!F.length) return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p><span class="pill p-ok">✓ Clean</span> No supplier order is counted twice and no sale is counted in two places (${grpKeys().length} account-months checked).</p></div>`;
   const by = {}; F.forEach(f => (by[f.t] = by[f.t] || []).push(f));
-  return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p class="note">These show only when all accounts are looked at together.</p>${Object.entries(by).map(([t, L]) => `<div class="check ${L[0].s === 'bad' ? 'b' : 'w'}" style="margin:8px 0"><b>${esc(t)}: ${L.length}</b>${L[0].money != null && L.some(x => x.money) ? ` · counted twice ${wsN(L.reduce((a, x) => a + x.money, 0))}` : ''}<div class="note">${esc(L[0].why)}</div></div>
-    <div style="overflow-x:auto"><table class="tbl"><tr><th>${L[0].orders ? 'How many' : 'Number'}</th><th>Where it is</th></tr>${L.slice(0, 50).map(f => `<tr><td>${esc(f.id)}</td><td>${f.orders ? f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))}`).join(' <b>and</b> ') + `<div class="note">e.g. ${esc(f.orders.join(', '))} · sales counted twice ${wsN(f.money)}</div>` : f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))} · order ${esc(x.order)}${x.amt ? ' · ' + wsN(x.amt) : ''}`).join('<br>')}</td></tr>`).join('')}</table></div>${L.length > 50 ? `<p class="note">and ${L.length - 50} more</p>` : ''}`).join('')}</div>`;
+  return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p class="note">These show only when all accounts are looked at together.</p>${Object.entries(by).map(([t, L]) => `<div class="check ${L[0].s === 'bad' ? 'b' : L[0].s === 'ok' ? '' : 'w'}" style="margin:8px 0${L[0].s === 'ok' ? ';background:var(--soft)' : ''}"><b>${esc(t)}: ${L.length}</b>${L[0].s !== 'ok' && L[0].money != null && L.some(x => x.money) ? ` · counted twice ${wsN(L.reduce((a, x) => a + x.money, 0))}` : ''}${L[0].pair && L[0].s === 'bad' && L.length > 1 && mcIsOwner() ? ` <button class="btn sm" data-act="sepAll">All ${L.length} are separate shops</button>` : ''}<div class="note">${esc(L[0].why)}</div></div>
+    <div style="overflow-x:auto"><table class="tbl"><tr><th>${L[0].orders ? 'How many' : 'Number'}</th><th>Where it is</th></tr>${L.slice(0, 50).map(f => `<tr><td>${esc(f.id)}</td><td>${f.orders ? f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))}`).join(' <b>and</b> ') + `<div class="note">e.g. ${esc(f.orders.join(', '))}${f.s === 'ok' ? '' : ` · sales counted twice ${wsN(f.money)}`}</div>${mcIsOwner() ? `<button class="btn sm" data-act="${f.s === 'ok' ? 'sepUndo' : 'sepOne'}" data-p="${esc(f.pair)}">${f.s === 'ok' ? 'Undo' : 'Separate shops'}</button>` : ''}` : f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))} · order ${esc(x.order)}${x.amt ? ' · ' + wsN(x.amt) : ''}`).join('<br>')}</td></tr>`).join('')}</table></div>${L.length > 50 ? `<p class="note">and ${L.length - 50} more</p>` : ''}`).join('')}</div>`;
 }
 { const _vg317 = V.group; V.group = () => { const h = _vg317(); let F = []; try { F = fraudChecks(); } catch (e) { logErr(e, 'checks across accounts'); } return h + fraudHTML(F); }; }
 // the morning message also tells how many cross-account problems there are
@@ -6413,5 +6416,12 @@ async function pickedRefresh() {
   return n;
 }
 { const _ds3183 = driveSync; driveSync = async function (manual) { if (manual) pickedRefresh.force = true; const r = await _ds3183.apply(this, arguments); try { await pickedRefresh(); } catch (e) { logErr(e, 'picked refresh'); } return r; }; }
+
+// the owner can say two shops with the same order numbers are really separate shops (kept with who and when; can be undone)
+Object.assign(ACT, {
+  sepOne: el => { (K.prefs.sepShops = K.prefs.sepShops || {})[el.dataset.p] = { at: new Date().toISOString(), by: mcWho() }; save('prefs'); changeLog('separate shops', el.dataset.p, null, 'yes', 'marked by the owner'); render(); },
+  sepUndo: el => { if (K.prefs.sepShops) delete K.prefs.sepShops[el.dataset.p]; save('prefs'); changeLog('separate shops', el.dataset.p, 'yes', 'no', 'undone'); render(); },
+  sepAll: () => { const F = fraudChecks().filter(f => f.pair && f.s === 'bad'); K.prefs.sepShops = K.prefs.sepShops || {}; F.forEach(f => { K.prefs.sepShops[f.pair] = { at: new Date().toISOString(), by: mcWho() }; }); save('prefs'); changeLog('separate shops', F.length + ' pairs', null, 'yes', 'marked by the owner'); render(); toast(F.length + ' marked as separate shops.'); }
+});
 </script>
 </body></html>
