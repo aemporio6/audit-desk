@@ -5,7 +5,7 @@ cat > "$T/config.php" <<PHP
 <?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
   'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : null); },
   'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count((array)(\$b['data'] ?? []))], 'error' => '']; },
-  'origins' => ['https://audit.moreorderz.com']];
+  'origins' => ['https://audit.moreorderz.com'], 'backup_dir' => '$T/backups'];
 PHP
 AD_CONFIG="$T/config.php" php api/index.php install >/dev/null || { echo "FAIL install"; exit 1; }
 AD_CONFIG="$T/config.php" php -S 127.0.0.1:8907 -t api api/index.php >/dev/null 2>&1 & PID=$!; sleep 0.7
@@ -50,6 +50,18 @@ ok "CORS for the tool's address" "$(c -i -H 'Origin: https://audit.moreorderz.co
 ok "no CORS for others" "$(c -i -H 'Origin: https://evil.example' ${B}health | grep -c Access-Control || true)" '^0'
 ok "save keeps {} and [] exactly" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"a":{},"b":[],"c":1.0,"d":"é/x","acc":{"data":[1,2,3],"at":"t"}}}' ${B}state)" '"accounts":3'
 ok "read back exactly as sent" "$(c -H 'Authorization: Bearer good' ${B}state)" '"data":{"a":{},"b":\[\],"c":1.0,"d":"é/x","acc":{"data":\[1,2,3\],"at":"t"}}'
+ok "backup now" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now)" '"sha256"'
+AD_CONFIG="$T/config.php" php api/index.php backup 2025-01-01 >/dev/null
+ok "backup list (today + a yearly one)" "$(c -H 'Authorization: Bearer good' ${B}backups)" '"kind":"yearly"'
+ok "backups are owner only" "$(c -H "X-Api-Key: $W" ${B}backups)" 'owner_only'
+ok "no secrets in a backup" "$(gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c mokey123 || true)" '^0'
+D=$(date -u +%F)
+ok "backup download" "$(c -s -o $T/dl.gz -w '%{http_code}' -H 'Authorization: Bearer good' ${B}backups/$D/file; gzip -dc $T/dl.gz | head -c 40)" '200{"backup_of":"Audit Desk"'
+c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":{"data":[1],"at":"t"}}}' ${B}state >/dev/null
+ok "restore preview shows numbers first" "$(c -X POST -H 'Authorization: Bearer good' -d '{"preview":true}' ${B}backups/$D/restore)" '"preview":true'
+ok "restore brings the day back" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/$D/restore)" '"accounts":3'
+ok "restore is logged" "$(c -H 'Authorization: Bearer good' ${B}log)" 'brought back the backup of'
+ok "no backup for a missing day" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/2001-01-01/restore)" 'no_backup'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }

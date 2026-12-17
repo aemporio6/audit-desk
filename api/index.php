@@ -154,6 +154,68 @@ function ad_mo_call(string $method, string $path, $body = null): array {
   return ['code' => $code, 'json' => json_decode((string)$raw, true), 'obj' => json_decode((string)$raw), 'error' => $err];
 }
 
+// ---------- backups: one dated, compressed, checked file per day; kept by the "daily / weekly / monthly / yearly" rule ----------
+// Keep: every day of the last 30 days, the Sunday of the last 12 weeks, the 1st backup of each of the last 24 months, the 1st backup of every year (for ever).
+const AD_KEEP = ['daily' => 30, 'weekly' => 12, 'monthly' => 24];
+function ad_backup_dir(): string { $c = ad_config(); $d = $c['backup_dir'] ?? (dirname(getenv('AD_CONFIG') ?: dirname(__DIR__, 4) . '/audit_desk/config.php') . '/backups'); if (!is_dir($d)) @mkdir($d, 0700, true); return $d; }
+function ad_backup_list(): array {
+  $out = []; foreach (glob(ad_backup_dir() . '/ad-????-??-??.json.gz') ?: [] as $f) { $d = substr(basename($f), 3, 10); $m = @json_decode((string)@file_get_contents(substr($f, 0, -8) . '.meta.json'), true) ?: []; $out[$d] = ['date' => $d, 'bytes' => filesize($f), 'sha256' => $m['sha256'] ?? null, 'version' => $m['version'] ?? null, 'counts' => $m['counts'] ?? null, 'made_at' => $m['made_at'] ?? null, 'checked' => $m['checked'] ?? null, 'kind' => null]; }
+  ksort($out); $keep = ad_backup_keep(array_keys($out), gmdate('Y-m-d'));
+  foreach ($out as $d => &$b) $b['kind'] = $keep[$d] ?? 'old';
+  return array_values($out);
+}
+// which dates to keep, and why (daily / weekly / monthly / yearly). Pure function – tested.
+function ad_backup_keep(array $dates, string $today): array {
+  sort($dates); $keep = []; $t = strtotime($today . ' 00:00:00 UTC');
+  $first = function (callable $key) use ($dates) { $seen = []; foreach ($dates as $d) { $k = $key($d); if (!isset($seen[$k])) $seen[$k] = $d; } return $seen; };
+  // the label is the longest reason to keep it (yearly > monthly > weekly > daily)
+  foreach ($dates as $d) if ((int)round(($t - strtotime($d . ' 00:00:00 UTC')) / 86400) < AD_KEEP['daily']) $keep[$d] = 'daily';
+  $weeks = $first(fn($d) => gmdate('o-W', strtotime($d . ' UTC'))); krsort($weeks); foreach (array_slice($weeks, 0, AD_KEEP['weekly'], true) as $d) $keep[$d] = 'weekly';
+  $months = $first(fn($d) => substr($d, 0, 7)); krsort($months); foreach (array_slice($months, 0, AD_KEEP['monthly'], true) as $d) $keep[$d] = 'monthly';
+  foreach ($first(fn($d) => substr($d, 0, 4)) as $d) $keep[$d] = 'yearly';
+  return $keep;
+}
+function ad_backup_make(string $who = 'night job', ?string $date = null): array {
+  $date = $date ?: gmdate('Y-m-d'); $dir = ad_backup_dir(); $f = "$dir/ad-$date.json.gz";
+  $db = ad_db(); $s = ad_state();
+  $set = []; foreach ($db->query('SELECT k, v FROM ad_settings')->fetchAll() as $r) if (!preg_match('/key|pass|secret|token/i', $r['k'])) $set[$r['k']] = $r['v']; // never put secrets in a backup
+  $payload = ['backup_of' => 'Audit Desk', 'date' => $date, 'made_at' => ad_now(), 'api' => AD_API_VERSION,
+    'state' => $s ? ['version' => (int)$s['version'], 'encrypted' => (bool)$s['encrypted'], 'saved_at' => $s['saved_at'], 'saved_by' => $s['saved_by'], 'sha256' => $s['sha256'], 'data' => $s['data']] : null,
+    'change_log' => $db->query('SELECT at, who, action, detail FROM ad_change_log ORDER BY id')->fetchAll(),
+    'api_keys' => $db->query('SELECT name, key_tail, can_write, active, created_at, created_by, last_used FROM ad_api_keys ORDER BY id')->fetchAll(),
+    'settings' => $set];
+  $json = json_encode($payload, AD_J); $gz = gzencode($json, 9); $tmp = "$f.tmp";
+  if (file_put_contents($tmp, $gz) === false) throw new RuntimeException('Backup could not be written');
+  // check it before it counts: read it back, unpack, compare
+  $back = gzdecode((string)file_get_contents($tmp)); if ($back === false || hash('sha256', $back) !== hash('sha256', $json)) { @unlink($tmp); throw new RuntimeException('Backup check failed'); }
+  rename($tmp, $f); chmod($f, 0600);
+  $counts = $s && !$s['encrypted'] ? ad_counts(ad_assoc($s['data'])) : ($s ? ['bytes' => strlen($s['data'])] : []);
+  $meta = ['date' => $date, 'made_at' => $payload['made_at'], 'sha256' => hash('sha256', $gz), 'data_sha256' => $s['sha256'] ?? null, 'version' => $s ? (int)$s['version'] : 0, 'counts' => $counts, 'bytes' => strlen($gz), 'checked' => ad_now()];
+  file_put_contents("$dir/ad-$date.meta.json", json_encode($meta, AD_J)); chmod("$dir/ad-$date.meta.json", 0600);
+  $removed = ad_backup_prune();
+  ad_log($who, 'backup', ['date' => $date, 'bytes' => strlen($gz), 'version' => $meta['version'], 'removed' => $removed]);
+  return ['ok' => true, 'backup' => $meta, 'removed' => $removed];
+}
+function ad_backup_prune(): array {
+  $dir = ad_backup_dir(); $dates = array_map(fn($f) => substr(basename($f), 3, 10), glob("$dir/ad-????-??-??.json.gz") ?: []);
+  $keep = ad_backup_keep($dates, gmdate('Y-m-d')); $removed = [];
+  foreach ($dates as $d) if (!isset($keep[$d])) { @unlink("$dir/ad-$d.json.gz"); @unlink("$dir/ad-$d.meta.json"); $removed[] = $d; }
+  return $removed;
+}
+function ad_backup_read(string $date): array {
+  if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) ad_fail(400, 'bad_date', 'Give the date as YYYY-MM-DD.');
+  $f = ad_backup_dir() . "/ad-$date.json.gz"; if (!is_file($f)) ad_fail(404, 'no_backup', 'There is no backup for that day.');
+  $j = gzdecode((string)file_get_contents($f)); $p = $j !== false ? json_decode($j) : null; if (!is_object($p)) ad_fail(500, 'broken', 'That backup could not be opened.');
+  return ['file' => $f, 'payload' => $p];
+}
+// monthly drill: open the newest backup and check it equals what it says
+function ad_backup_drill(): array {
+  $L = ad_backup_list(); if (!$L) return ['ok' => false, 'message' => 'No backup yet']; $b = end($L); $r = ad_backup_read($b['date']); $st = $r['payload']->state ?? null;
+  $ok = $st ? hash('sha256', (string)$st->data) === (string)$st->sha256 : true;
+  ad_setting('backup_drill', json_encode(['at' => ad_now(), 'date' => $b['date'], 'ok' => $ok])); ad_log('night job', 'backup_drill', ['date' => $b['date'], 'ok' => $ok]);
+  return ['ok' => $ok, 'date' => $b['date']];
+}
+
 // ---------- routes ----------
 function ad_route(): void {
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -260,12 +322,28 @@ function ad_route(): void {
     $res = ad_save_state($who, $cur, false, null, 'brought in from MoreOrderz'); ad_setting('mo_last', json_encode(['at' => ad_now(), 'what' => 'bring', 'ok' => true, 'counts' => $counts]));
     ad_out(200, $res + ['counts' => $counts, 'message' => 'MoreOrderz data brought in (kept apart, nothing replaced).']);
   }
+  // ---- backups ----
+  if ($path === '/backups' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'keep' => AD_KEEP + ['yearly' => 'for ever'], 'drill' => json_decode((string)ad_setting('backup_drill'), true), 'backups' => ad_backup_list()]); }
+  if ($path === '/backups/now' && $method === 'POST') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ad_backup_make($who['who'])); }
+  if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/file$#', $path, $m) && $method === 'GET') {
+    $who = ad_caller(); ad_need_owner($who); $r = ad_backup_read($m[1]);
+    header('Content-Type: application/gzip'); header('Content-Disposition: attachment; filename="Audit Desk backup ' . $m[1] . '.json.gz"'); header('Cache-Control: no-store'); readfile($r['file']); exit;
+  }
+  if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/restore$#', $path, $m) && $method === 'POST') {
+    $who = ad_caller(); ad_need_owner($who); $b = ad_body(); $r = ad_backup_read($m[1]); $st = $r['payload']->state ?? null;
+    if (!$st) ad_fail(400, 'empty', 'That backup has no data.');
+    $counts = $st->encrypted ? ['bytes' => strlen((string)$st->data)] : ad_counts(ad_assoc((string)$st->data)); $cur = ad_state();
+    if (!empty($b['preview'])) ad_out(200, ['ok' => true, 'preview' => true, 'date' => $m[1], 'version' => (int)$st->version, 'counts' => $counts, 'now' => $cur ? json_decode((string)$cur['counts'], true) : []]);
+    ad_out(200, ad_save_state($who, (string)$st->data, (bool)$st->encrypted, null, 'brought back the backup of ' . $m[1]) + ['data' => $st->encrypted ? (string)$st->data : json_decode((string)$st->data), 'encrypted' => (bool)$st->encrypted]);
+  }
   ad_fail(404, 'not_found', 'No such address.');
 }
 
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
   // php api/index.php install   → creates the tables (safe to run again)
   if (($argv[1] ?? '') === 'install') { echo json_encode(ad_install()), "\n"; exit(0); }
+  // php index.php backup   → today's backup + clean-up (+ check of the newest backup on the 1st of the month)
+  if (($argv[1] ?? '') === 'backup') { $r = ad_backup_make('night job', $argv[2] ?? null); if (gmdate('d') === '01') $r['drill'] = ad_backup_drill(); echo json_encode($r, AD_J), "\n"; exit(0); }
   fwrite(STDERR, "usage: php index.php install\n"); exit(1);
 }
 if (!defined('AD_NO_ROUTE')) {

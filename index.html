@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.11.2';
+const APPV = '3.12.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5899,6 +5899,94 @@ Object.assign(ACT, {
   moBring: () => srvDo(async () => {
     if (!SRV.ui.bringPrev) { const p = await srvFetch('/connect/moreorderz/bring', { method: 'POST', body: JSON.stringify({ preview: true }) }); SRV.ui.bringPrev = true; SRV.ui.moOk = null; SRV.ui.mo = `MoreOrderz has: ${esc(countsTxt(p.counts))}. Press “Bring MoreOrderz data here” again to bring it in (kept apart, nothing replaced).`; return; }
     SRV.ui.bringPrev = false; const r = await srvFetch('/connect/moreorderz/bring', { method: 'POST', body: '{}' }); SRV.ui.mo = esc(r.message); SRV.ui.moOk = r.ok; SRV.mo = await srvFetch('/connect/moreorderz'); log('Brought data from MoreOrderz');
+  })
+});
+
+/* v3.12 — backups: one checked copy a day on the server AND in Google Drive ("Audit Desk – Backups").
+   Kept by the daily / weekly / monthly / yearly rule (≈70 files at most): new ones come in, old ones go out by themselves.
+   Any day can be found with a date box and brought back (numbers first; Google Drive data is replaced only after the second press). */
+SRV.bk = null; SRV.bkUi = {};
+const BK_FOLDER = 'Audit Desk – Backups';
+async function srvBlob(path) { const r = await fetch(SRV.base + '/index.php?r=' + path.replace(/^\//, ''), { headers: GW.token ? { Authorization: 'Bearer ' + GW.token } : {} }); if (!r.ok) throw new Error('Server ' + r.status); return r.blob(); }
+async function bkFolder() {
+  const q = new URL(DAPI); q.searchParams.set('q', `name = '${BK_FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and 'me' in owners and trashed = false`); q.searchParams.set('fields', 'files(id)');
+  const j = await (await gwFetch(q)).json(); if (j.files && j.files[0]) return j.files[0].id;
+  const c = await (await gwFetch(DAPI + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: BK_FOLDER, mimeType: 'application/vnd.google-apps.folder', description: 'Audit Desk makes and cleans this folder by itself: one backup a day, kept by the daily / weekly / monthly / yearly rule.' }) })).json();
+  return c.id;
+}
+async function bkDriveList(folder) {
+  const out = []; let tok = '';
+  do { const q = new URL(DAPI); q.searchParams.set('q', `'${folder}' in parents and trashed = false and appProperties has { key='adBackup' and value='1' }`); q.searchParams.set('fields', 'nextPageToken,files(id,name,size,appProperties)'); q.searchParams.set('pageSize', '200'); if (tok) q.searchParams.set('pageToken', tok);
+    const j = await (await gwFetch(q)).json(); (j.files || []).forEach(f => out.push(f)); tok = j.nextPageToken || ''; } while (tok);
+  return out;
+}
+async function bkUpload(folder, b, blob) {
+  const meta = { name: `Audit Desk backup ${b.date}.json.gz`, parents: [folder], appProperties: { adBackup: '1', date: b.date, sha256: b.sha256 || '' } };
+  const bd = 'adbk' + Math.random().toString(36).slice(2);
+  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/gzip\r\n\r\n`, blob, `\r\n--${bd}--`]);
+  const r = await gwFetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${bd}` }, body });
+  if (!r.ok) throw new Error('Drive upload ' + r.status);
+}
+// make the Drive folder look exactly like the server's backup list: add what is missing, move to the bin what the rule dropped
+async function bkToDrive(force) {
+  if (!srvOwner()) return null;
+  let lastRun = 0; try { lastRun = +localStorage.getItem('ad-bk-drive') || 0; } catch (e) { }
+  if (!force && Date.now() - lastRun < 6 * 3600e3) return null;
+  const L = (await srvFetch('/backups')).backups || []; if (!L.length) return { added: 0, removed: 0 };
+  const folder = await bkFolder(), D = await bkDriveList(folder), have = {}; D.forEach(f => { const d = (f.appProperties || {}).date; if (d) have[d] = f; });
+  let added = 0, removed = 0, bad = 0;
+  for (const b of L) { const f = have[b.date]; if (f && (f.appProperties || {}).sha256 === (b.sha256 || '')) continue;
+    try { if (f) { await gwFetch(`${DAPI}/${f.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); }
+      await bkUpload(folder, b, await srvBlob(`/backups/${b.date}/file`)); added++; } catch (e) { bad++; logErr(e, 'backup to Drive ' + b.date); } }
+  const keep = new Set(L.map(b => b.date));
+  for (const f of D) { const d = (f.appProperties || {}).date; if (d && !keep.has(d)) { try { await gwFetch(`${DAPI}/${f.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }); removed++; } catch (e) { bad++; } } }
+  const res = { at: new Date().toISOString(), added, removed, bad, inDrive: L.length - bad, folder };
+  try { localStorage.setItem('ad-bk-drive', String(Date.now())); localStorage.setItem('ad-bk-drive-last', JSON.stringify(res)); } catch (e) { }
+  if (added || removed) log(`Backups in Google Drive: ${added} added, ${removed} old ones moved to the bin`);
+  return res;
+}
+// once a day: if the night job has not made today's backup yet (or there is no night job), the tool asks the server to make it
+async function bkDaily() {
+  if (!srvOwner() || !SRV.up) return;
+  try { const B = await srvFetch('/backups'); SRV.bk = B; const today = new Date().toISOString().slice(0, 10);
+    if (!(B.backups || []).some(b => b.date === today)) { await srvFetch('/backups/now', { method: 'POST', body: '{}' }); SRV.bk = await srvFetch('/backups'); }
+    await bkToDrive(false); } catch (e) { logErr(e, 'daily backup'); }
+}
+setTimeout(() => { bkDaily(); setInterval(bkDaily, 3 * 3600e3); }, 20000);
+const bkSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+const BK_KIND = { daily: ['Daily', 'kept 30 days'], weekly: ['Weekly', 'kept 12 weeks'], monthly: ['Monthly', 'kept 24 months'], yearly: ['Yearly', 'kept for ever'] };
+function bkCard() {
+  if (!(typeof IS_WEB !== 'undefined' && IS_WEB) || (K.prefs.viewAs || 'Owner') !== 'Owner') return '';
+  const B = SRV.bk, U = SRV.bkUi; let dl = null; try { dl = JSON.parse(localStorage.getItem('ad-bk-drive-last') || 'null'); } catch (e) { }
+  const L = B ? (B.backups || []).slice().reverse() : [], tot = L.reduce((a, b) => a + (b.bytes || 0), 0), n = L.length;
+  const found = U.pick ? L.find(b => b.date <= U.pick) : null;
+  const row = b => `<tr${found && found.date === b.date ? ' class="on"' : ''}><td><b>${esc(b.date)}</b></td><td><span class="pill ${b.kind === 'yearly' ? 'p-ok' : b.kind === 'monthly' ? 'p-ok' : 'p-grey'}">${esc((BK_KIND[b.kind] || [b.kind])[0])}</span></td><td class="r">${bkSize(b.bytes || 0)}</td><td class="r">${b.counts && b.counts.accounts != null ? b.counts.accounts : '–'}</td><td class="r">v${b.version}</td><td><button class="btn sm" data-act="bkGet" data-d="${esc(b.date)}">Download</button> <button class="btn sm" data-act="bkBack" data-d="${esc(b.date)}">Bring back</button></td></tr>`;
+  return `<div class="card" id="bkCard"><h2>Backups</h2>
+  ${!B ? `<p>${gwOk() ? 'Loading…' : 'Sign in with Google to see the backups.'}</p><button class="btn sm" data-act="bkLoad">Show backups</button>` : `
+  <div class="wssum" style="margin:8px 0 12px">${[['Backups kept', n], ['Newest', L[0] ? L[0].date : '–'], ['Space used', bkSize(tot)], ['Also in Google Drive', dl ? dl.inDrive + ' (checked ' + new Date(dl.at).toLocaleDateString('en-GB') + ')' : 'not yet']].map(([k, v]) => `<div><span>${k}</span><b style="font-size:18px">${esc(String(v))}</b></div>`).join('')}</div>
+  <p class="note">One backup a day, checked after it is written, on your server <b>and</b> in Google Drive (folder “${BK_FOLDER}”). Kept: every day for 30 days · one a week for 12 weeks · one a month for 24 months · one a year for ever. Older ones are removed by themselves, so the space never fills up (about 70 files at most).${B.drill ? ` Last test-opening of a backup: ${esc(B.drill.date)} – ${B.drill.ok ? 'OK' : 'FAILED'}.` : ''}</p>
+  <div class="row" style="gap:6px;flex-wrap:wrap;align-items:center"><button class="btn sm pri" data-act="bkNow">Make a backup now</button><button class="btn sm" data-act="bkDrive">Copy to Google Drive now</button><label class="note" for="bkPick">Find a day:</label><input class="in" type="date" id="bkPick" value="${esc(U.pick || '')}" style="max-width:170px"><button class="btn sm" data-act="bkFind">Find</button></div>
+  ${U.pick ? `<p class="note">${found ? `Nearest backup on or before ${esc(U.pick)}: <b>${esc(found.date)}</b> (highlighted).` : `No backup on or before ${esc(U.pick)}.`}</p>` : ''}
+  ${U.msg ? `<div class="check ${U.bad ? 'b' : 'w'}" style="margin-top:8px">${U.msg}</div>` : ''}
+  <div style="overflow-x:auto;max-height:420px;margin-top:8px"><table class="tbl"><thead><tr><th>Day</th><th>Kept as</th><th class="r">Size</th><th class="r">Accounts</th><th class="r">Data</th><th></th></tr></thead><tbody>${(found ? [found].concat(L.filter(b => b !== found)) : L).map(row).join('')}</tbody></table></div>`}
+  </div>`;
+}
+{ const _vset312 = V.settings; V.settings = () => { const h = _vset312(); const i = h.indexOf('<div class="card" id="srvCard"'); if (i < 0) return h + bkCard(); const end = h.indexOf('<div class="card"', i + 10); return end > 0 ? h.slice(0, end) + bkCard() + h.slice(end) : h + bkCard(); }; }
+const bkDo = async (fn, ok) => { SRV.bkUi.msg = ''; SRV.bkUi.bad = false; try { await fn(); if (ok) toast(ok); } catch (e) { SRV.bkUi.msg = esc(e.message || 'The server did not answer.'); SRV.bkUi.bad = true; } finally { render(); } };
+Object.assign(ACT, {
+  bkLoad: () => bkDo(async () => { SRV.bk = await srvFetch('/backups'); }),
+  bkNow: () => bkDo(async () => { const r = await srvFetch('/backups/now', { method: 'POST', body: '{}' }); SRV.bk = await srvFetch('/backups'); const d = await bkToDrive(true); SRV.bkUi.msg = `Backup of ${esc(r.backup.date)} made and checked (${bkSize(r.backup.bytes)})${d ? `; Google Drive: ${d.added} added, ${d.removed} old ones moved to the bin` : ''}${r.removed && r.removed.length ? `; removed by the rule on the server: ${esc(r.removed.join(', '))}` : ''}.`; }),
+  bkDrive: () => bkDo(async () => { const d = await bkToDrive(true); SRV.bkUi.msg = d ? `Google Drive now has ${d.inDrive} backup${d.inDrive === 1 ? '' : 's'} (${d.added} added, ${d.removed} old ones moved to the bin${d.bad ? `, ${d.bad} could not be copied` : ''}).` : 'Nothing to copy.'; }),
+  bkFind: () => { SRV.bkUi.pick = ($('#bkPick') || {}).value || ''; render(); },
+  bkGet: el => bkDo(async () => { const b = await srvBlob(`/backups/${el.dataset.d}/file`); const u = URL.createObjectURL(b), a = document.createElement('a'); a.href = u; a.download = `Audit Desk backup ${el.dataset.d}.json.gz`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000); }),
+  bkBack: el => bkDo(async () => {
+    const d = el.dataset.d, U = SRV.bkUi;
+    if (U.confirm !== d) { const p = await srvFetch(`/backups/${d}/restore`, { method: 'POST', body: JSON.stringify({ preview: true }) }); U.confirm = d;
+      U.msg = `Bring back the day <b>${esc(d)}</b>? That backup has: ${esc(countsTxt(p.counts))}. Now you have: ${esc(countsTxt(p.now))}. Today's data stays saved as a version (and in today's backup), so this can be undone. Press “Bring back” on ${esc(d)} again to do it.`; return; }
+    U.confirm = null; await srvFetch('/backups/now', { method: 'POST', body: '{}' }).catch(() => { }); // today's state is safe first
+    const r = await srvFetch(`/backups/${d}/restore`, { method: 'POST', body: '{}' });
+    const all = r.encrypted ? await encUnwrap(r.data) : r.data; await GWDB.writeAll(all);
+    log(`Brought back the backup of ${d}`); toast(`The day ${d} is back. Opening it…`); setTimeout(() => location.reload(), 1200);
   })
 });
 </script>

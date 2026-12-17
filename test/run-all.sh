@@ -8,6 +8,7 @@ step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && 
 step "screens and readers" node test/review.test.js
 step "Cloudflare helper" node test/helper.test.mjs
 step "Server API (Hostinger)" test/api.test.sh
+step "Backup keep rule" php test/backup-keep.test.php
 step "Server copy and connections in the tool" node test/server-ui.test.js
 step "New audit page" node test/ws.test.js
 step "golden test (fake data)" node test/golden.test.js
