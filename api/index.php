@@ -10,6 +10,8 @@ declare(strict_types=1);
 const AD_API_VERSION = '1.0.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
+const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
+// The data is kept exactly as the tool sent it: decoded as objects (never as PHP arrays), so {} stays {} and [] stays [].
 
 function ad_config(): array {
   static $c = null; if ($c !== null) return $c;
@@ -19,7 +21,7 @@ function ad_config(): array {
 }
 function ad_out(int $code, array $body): void {
   http_response_code($code); header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store');
-  echo json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE); exit;
+  echo json_encode($body, AD_J); exit;
 }
 function ad_fail(int $code, string $err, string $msg): void { ad_out($code, ['ok' => false, 'error' => $err, 'message' => $msg]); }
 function ad_db(): PDO {
@@ -111,17 +113,21 @@ function ad_body(): array {
   $raw = file_get_contents('php://input', false, null, 0, AD_MAX_BODY + 1);
   if ($raw === false || strlen($raw) > AD_MAX_BODY) ad_fail(413, 'too_big', 'The data is too big.');
   $j = json_decode($raw ?: '{}', true); if (!is_array($j)) ad_fail(400, 'bad_json', 'The data could not be read.');
+  $GLOBALS['ad_raw_body'] = $raw ?: '{}';
   return $j;
 }
+function ad_body_obj(): object { if (!isset($GLOBALS['ad_raw_body'])) ad_body(); $o = json_decode($GLOBALS['ad_raw_body']); return is_object($o) ? $o : new stdClass(); }
+function ad_obj(?string $json): object { $o = $json ? json_decode($json) : null; return is_object($o) ? $o : new stdClass(); }
+function ad_assoc($x): array { $a = json_decode(is_string($x) ? $x : json_encode($x, AD_J), true); return is_array($a) ? $a : []; }
 function ad_save_state(array $who, $data, bool $encrypted, ?int $baseVersion, string $note = ''): array {
   $db = ad_db(); $db->beginTransaction();
   try {
     $cur = ad_state(); $ver = $cur ? (int)$cur['version'] : 0;
     if ($baseVersion !== null && $cur && $baseVersion !== $ver) { $db->rollBack(); ad_out(409, ['ok' => false, 'error' => 'newer_on_server', 'message' => 'The server has a newer version. Load it first.', 'version' => $ver]); }
-    $json = is_string($data) ? $data : json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $json = is_string($data) ? $data : json_encode($data, AD_J);
     $sha = hash('sha256', $json);
     if ($cur && $cur['sha256'] === $sha) { $db->commit(); return ['ok' => true, 'version' => $ver, 'same' => true]; }
-    $counts = json_encode($encrypted ? ['bytes' => strlen($json)] : ad_counts($data));
+    $counts = json_encode($encrypted ? ['bytes' => strlen($json)] : ad_counts(ad_assoc($json)));
     $new = $ver + 1; $at = ad_now();
     if ($cur) $db->prepare('UPDATE ad_state SET version=?, data=?, encrypted=?, counts=?, sha256=?, saved_at=?, saved_by=? WHERE id=1')->execute([$new, $json, $encrypted ? 1 : 0, $counts, $sha, $at, $who['who']]);
     else $db->prepare('INSERT INTO ad_state (id, version, data, encrypted, counts, sha256, saved_at, saved_by) VALUES (1,?,?,?,?,?,?,?)')->execute([$new, $json, $encrypted ? 1 : 0, $counts, $sha, $at, $who['who']]);
@@ -139,13 +145,13 @@ function ad_save_state(array $who, $data, bool $encrypted, ?int $baseVersion, st
 function ad_mo_call(string $method, string $path, $body = null): array {
   $url = rtrim((string)ad_setting('mo_url'), '/'); $key = (string)ad_setting('mo_key');
   if ($url === '' || $key === '') ad_fail(400, 'mo_not_set', 'Add the MoreOrderz address and key first.');
-  $c = ad_config(); if (is_callable($c['mo_http'] ?? null)) return ($c['mo_http'])($method, $url . $path, $key, $body);
+  $c = ad_config(); if (is_callable($c['mo_http'] ?? null)) { $r = ($c['mo_http'])($method, $url . $path, $key, $body); $r['obj'] = json_decode(json_encode($r['json'] ?? null)); return $r; }
   $ch = curl_init($url . $path);
   $h = ['Accept: application/json', 'X-Api-Key: ' . $key]; if ($body !== null) $h[] = 'Content-Type: application/json';
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_CUSTOMREQUEST => $method, CURLOPT_HTTPHEADER => $h]);
-  if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+  if ($body !== null) curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body, AD_J));
   $raw = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
-  return ['code' => $code, 'json' => json_decode((string)$raw, true), 'error' => $err];
+  return ['code' => $code, 'json' => json_decode((string)$raw, true), 'obj' => json_decode((string)$raw), 'error' => $err];
 }
 
 // ---------- routes ----------
@@ -162,13 +168,14 @@ function ad_route(): void {
   if ($path === '/state' && $method === 'GET') {
     $who = ad_caller(); $s = ad_state();
     if (!$s) ad_out(200, ['ok' => true, 'version' => 0, 'data' => null]);
-    ad_out(200, ['ok' => true, 'version' => (int)$s['version'], 'encrypted' => (bool)$s['encrypted'], 'saved_at' => $s['saved_at'], 'saved_by' => $s['saved_by'], 'counts' => json_decode((string)$s['counts'], true), 'data' => $s['encrypted'] ? $s['data'] : json_decode($s['data'], true)]);
+    ad_out(200, ['ok' => true, 'version' => (int)$s['version'], 'encrypted' => (bool)$s['encrypted'], 'saved_at' => $s['saved_at'], 'saved_by' => $s['saved_by'], 'counts' => json_decode((string)$s['counts'], true), 'data' => $s['encrypted'] ? $s['data'] : ad_obj($s['data'])]);
   }
   if ($path === '/state' && $method === 'PUT') {
     $who = ad_caller(); if (!$who['write']) ad_fail(403, 'read_only', 'This key may only read.');
     $b = ad_body(); if (!array_key_exists('data', $b)) ad_fail(400, 'no_data', 'Nothing to save.');
     $enc = !empty($b['encrypted']); if ($enc && !is_string($b['data'])) ad_fail(400, 'bad_data', 'Locked data must be text.');
-    ad_out(200, ad_save_state($who, $b['data'], $enc, isset($b['base_version']) ? (int)$b['base_version'] : null, (string)($b['note'] ?? '')));
+    $o = ad_body_obj(); $json = $enc ? (string)$o->data : json_encode($o->data, AD_J);
+    ad_out(200, ad_save_state($who, $json, $enc, isset($b['base_version']) ? (int)$b['base_version'] : null, (string)($b['note'] ?? '')));
   }
   if ($path === '/history' && $method === 'GET') {
     $who = ad_caller(); ad_need_owner($who);
@@ -180,7 +187,7 @@ function ad_route(): void {
     $who = ad_caller(); ad_need_owner($who); $b = ad_body(); $v = (int)($b['version'] ?? 0);
     $s = ad_db()->prepare('SELECT * FROM ad_history WHERE version = ? ORDER BY id DESC LIMIT 1'); $s->execute([$v]); $h = $s->fetch();
     if (!$h) ad_fail(404, 'no_version', 'That version is not kept.');
-    ad_out(200, ad_save_state($who, $h['encrypted'] ? $h['data'] : json_decode($h['data'], true), (bool)$h['encrypted'], null, 'brought back version ' . $v));
+    ad_out(200, ad_save_state($who, (string)$h['data'], (bool)$h['encrypted'], null, 'brought back version ' . $v));
   }
   if ($path === '/log' && $method === 'GET') {
     $who = ad_caller(); ad_need_owner($who);
@@ -204,18 +211,19 @@ function ad_route(): void {
   // ---- export / import (for any connection, incl. MoreOrderz calling us) ----
   if ($path === '/export' && $method === 'GET') {
     $who = ad_caller(); $s = ad_state(); ad_log($who['who'], 'export', ['version' => $s ? (int)$s['version'] : 0]);
-    ad_out(200, ['ok' => true, 'source' => 'Audit Desk', 'api' => AD_API_VERSION, 'version' => $s ? (int)$s['version'] : 0, 'encrypted' => $s ? (bool)$s['encrypted'] : false, 'counts' => $s ? json_decode((string)$s['counts'], true) : [], 'data' => $s ? ($s['encrypted'] ? $s['data'] : json_decode($s['data'], true)) : null]);
+    ad_out(200, ['ok' => true, 'source' => 'Audit Desk', 'api' => AD_API_VERSION, 'version' => $s ? (int)$s['version'] : 0, 'encrypted' => $s ? (bool)$s['encrypted'] : false, 'counts' => $s ? json_decode((string)$s['counts'], true) : [], 'data' => $s ? ($s['encrypted'] ? $s['data'] : ad_obj($s['data'])) : null]);
   }
   if ($path === '/import' && $method === 'POST') {
     $who = ad_caller(); if (!$who['write']) ad_fail(403, 'read_only', 'This key may only read.'); $b = ad_body();
     if (!isset($b['data']) || !is_array($b['data'])) ad_fail(400, 'no_data', 'Nothing to bring in.');
-    $s = ad_state(); $before = $s && !$s['encrypted'] ? ad_counts(json_decode($s['data'], true)) : [];
+    $s = ad_state(); $before = $s && !$s['encrypted'] ? ad_counts(ad_assoc($s['data'])) : [];
     if (!empty($b['preview'])) ad_out(200, ['ok' => true, 'preview' => true, 'before' => $before, 'after' => ad_counts($b['data'])]);
     // nothing is deleted: the incoming parts are added on top of what is there, under the key "connections/<source>"
-    $cur = $s && !$s['encrypted'] ? json_decode($s['data'], true) : ($s ? null : []);
-    if ($cur === null) ad_fail(409, 'locked', 'The data on the server is locked with a passphrase. Bring the data in from the tool.');
+    if ($s && $s['encrypted']) ad_fail(409, 'locked', 'The data on the server is locked with a passphrase. Bring the data in from the tool.');
+    $cur = $s ? ad_obj($s['data']) : new stdClass();
     $src = preg_replace('/[^a-z0-9_-]/i', '', (string)($b['source'] ?? 'import')) ?: 'import';
-    $cur['connections'] = $cur['connections'] ?? []; $cur['connections'][$src] = ['at' => ad_now(), 'by' => $who['who'], 'data' => $b['data']];
+    if (!isset($cur->connections) || !is_object($cur->connections)) $cur->connections = new stdClass();
+    $cur->connections->{$src} = (object)['at' => ad_now(), 'by' => $who['who'], 'data' => ad_body_obj()->data];
     ad_out(200, ad_save_state($who, $cur, false, null, 'brought in from ' . $src));
   }
   // ---- MoreOrderz connector ----
@@ -234,7 +242,7 @@ function ad_route(): void {
   if ($path === '/connect/moreorderz/send' && $method === 'POST') {
     $who = ad_caller(); ad_need_owner($who); $b = ad_body(); $s = ad_state();
     if (!$s) ad_fail(400, 'empty', 'There is no data on the server yet.'); if ($s['encrypted']) ad_fail(409, 'locked', 'The data is locked with a passphrase; it cannot be sent.');
-    $data = json_decode($s['data'], true); $counts = ad_counts($data);
+    $data = ad_obj($s['data']); $counts = ad_counts(ad_assoc($s['data']));
     if (!empty($b['preview'])) ad_out(200, ['ok' => true, 'preview' => true, 'counts' => $counts]);
     $r = ad_mo_call('POST', '/api/audit-desk/import', ['source' => 'audit-desk', 'version' => (int)$s['version'], 'counts' => $counts, 'data' => $data]);
     $ok = $r['code'] === 200 && !empty($r['json']['ok']); ad_setting('mo_last', json_encode(['at' => ad_now(), 'what' => 'send', 'ok' => $ok, 'counts' => $counts]));
@@ -244,10 +252,11 @@ function ad_route(): void {
   if ($path === '/connect/moreorderz/bring' && $method === 'POST') {
     $who = ad_caller(); ad_need_owner($who); $b = ad_body(); $r = ad_mo_call('GET', '/api/audit-desk/export');
     if ($r['code'] !== 200 || empty($r['json']['ok'])) ad_out(502, ['ok' => false, 'message' => 'MoreOrderz did not give the data (' . ($r['error'] ?: $r['code']) . ').']);
-    $incoming = $r['json']['data'] ?? []; $counts = is_array($incoming) ? ad_counts($incoming) : [];
+    $incoming = $r['obj']->data ?? new stdClass(); $counts = ad_counts(ad_assoc($incoming));
     if (!empty($b['preview'])) ad_out(200, ['ok' => true, 'preview' => true, 'counts' => $counts]);
     $s = ad_state(); if ($s && $s['encrypted']) ad_fail(409, 'locked', 'The data here is locked with a passphrase.');
-    $cur = $s ? json_decode($s['data'], true) : []; $cur['connections'] = $cur['connections'] ?? []; $cur['connections']['moreorderz'] = ['at' => ad_now(), 'by' => $who['who'], 'data' => $incoming];
+    $cur = $s ? ad_obj($s['data']) : new stdClass(); if (!isset($cur->connections) || !is_object($cur->connections)) $cur->connections = new stdClass();
+    $cur->connections->moreorderz = (object)['at' => ad_now(), 'by' => $who['who'], 'data' => $incoming];
     $res = ad_save_state($who, $cur, false, null, 'brought in from MoreOrderz'); ad_setting('mo_last', json_encode(['at' => ad_now(), 'what' => 'bring', 'ok' => true, 'counts' => $counts]));
     ad_out(200, $res + ['counts' => $counts, 'message' => 'MoreOrderz data brought in (kept apart, nothing replaced).']);
   }

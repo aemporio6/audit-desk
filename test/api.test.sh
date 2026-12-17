@@ -4,7 +4,7 @@ set -u; cd "$(dirname "$0")/.."; T=$(mktemp -d); fails=0
 cat > "$T/config.php" <<PHP
 <?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
   'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : null); },
-  'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count(\$b['data'] ?? [])], 'error' => '']; },
+  'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count((array)(\$b['data'] ?? []))], 'error' => '']; },
   'origins' => ['https://audit.moreorderz.com']];
 PHP
 AD_CONFIG="$T/config.php" php api/index.php install >/dev/null || { echo "FAIL install"; exit 1; }
@@ -48,6 +48,8 @@ ok "MoreOrderz send" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}co
 ok "MoreOrderz bring" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}connect/moreorderz/bring)" 'nothing replaced'
 ok "CORS for the tool's address" "$(c -i -H 'Origin: https://audit.moreorderz.com' ${B}health)" 'Access-Control-Allow-Origin: https://audit.moreorderz.com'
 ok "no CORS for others" "$(c -i -H 'Origin: https://evil.example' ${B}health | grep -c Access-Control || true)" '^0'
+ok "save keeps {} and [] exactly" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"a":{},"b":[],"c":1.0,"d":"é/x","acc":{"data":[1,2,3],"at":"t"}}}' ${B}state)" '"accounts":3'
+ok "read back exactly as sent" "$(c -H 'Authorization: Bearer good' ${B}state)" '"data":{"a":{},"b":\[\],"c":1.0,"d":"é/x","acc":{"data":\[1,2,3\],"at":"t"}}'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }
