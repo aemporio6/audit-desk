@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.18.6';
+const APPV = '3.19.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6431,5 +6431,131 @@ function sameVaAccts(acctId) { const a = acctById(acctId); if (!a || !a.va) retu
     const rows = activeParts('va_sheet').filter(p => others.includes(p.acct)).flatMap(p => p.rows.map(r => Object.assign({ src: p._file.name, otherShop: p.acct }, r))); if (!rows.length) return C;
     const extra = AD.buildCosts(rows, []); extra.byOrder.forEach((v, k) => { if (!C.byOrder.has(k)) C.byOrder.set(k, v); }); // the shop's own sheet always wins
   } catch (e) { logErr(e, 'costs of the same VA'); } return C; }; }
+
+/* v3.19 — Control room, rebuilt with a clear method.
+   WHAT IT IS: the whole business on one screen – which account-months are clean, what is wrong, what is missing, what to do next.
+   HOW: 1 Overview (status board) · 2 To do (one numbered work list) · 3 Files missing (copy a message for the VA) · 4 Close months (approve and lock). */
+S.cr = S.cr || { tab: 'overview', type: '', acct: '', n: 25, empty: false };
+const CR_CSS = `<style>
+.crhead h1{margin:0 0 4px;font-size:26px}.crhead .lead{font-size:16px;margin:0 0 10px}
+.crhelp{border:1.5px solid var(--line);border-radius:12px;padding:10px 14px;background:var(--panel);margin:0 0 12px}.crhelp summary{font-weight:800;cursor:pointer;font-size:15px}
+.crhelp ol{margin:10px 0 4px;padding-left:22px}.crhelp li{margin:6px 0;line-height:1.45}
+.crt{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:6px 0 14px}
+.crt button{all:unset;cursor:pointer;border:1.5px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--panel);display:block}
+.crt button:hover{border-color:var(--ink)}.crt span{display:block;font-size:13px;font-weight:700;opacity:.8}.crt b{display:block;font-size:24px;margin-top:2px}.crt small{display:block;font-size:12px;opacity:.75;margin-top:2px}
+.crt .bad b{color:var(--bad)}.crt .warn b{color:var(--warn)}.crt .ok b{color:var(--ok)}
+.crtabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:2px solid var(--line);margin:4px 0 12px}
+.crtabs button{all:unset;cursor:pointer;padding:10px 14px;font-weight:800;font-size:15px;border-radius:10px 10px 0 0;border:2px solid transparent;border-bottom:none;margin-bottom:-2px}
+.crtabs button.on{background:var(--panel);border-color:var(--line);border-bottom:2px solid var(--panel)}.crtabs .n{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:var(--soft);font-size:12px;margin-left:6px;text-align:center}
+.crbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 10px}.crbar label{font-weight:700;font-size:13px}
+.crgrid{width:100%;border-collapse:separate;border-spacing:0 6px}.crgrid th{font-size:13px;text-align:left;padding:2px 8px}.crgrid td{padding:0 4px;vertical-align:middle}
+.crgrid td.acc{padding:8px 10px;background:var(--panel);border:1.5px solid var(--line);border-radius:12px;min-width:200px}.crgrid .acc b{font-size:15px}.crgrid .acc small{display:block;opacity:.7}
+.chip{display:block;border-radius:10px;padding:8px 10px;font-size:13px;line-height:1.35;cursor:pointer;border:1.5px solid transparent;min-width:120px}
+.chip b{font-size:14px}.chip.green{background:var(--ok-soft);border-color:var(--ok)}.chip.amber{background:var(--warn-soft);border-color:var(--warn)}.chip.red{background:var(--bad-soft);border-color:var(--bad)}.chip.lock{background:var(--soft);border-color:var(--slate)}.chip.none{border:1.5px dashed var(--line);opacity:.55;cursor:default;text-align:center}
+.crleg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin:4px 0 8px}.crleg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.crlist td{vertical-align:top}.crlist .num{font-weight:800;opacity:.6}.crlist .what{max-width:520px}
+.pill.p-gray{background:var(--soft)}
+@media(max-width:700px){.crgrid td.acc{min-width:140px}.chip{min-width:96px}}
+</style>`;
+function crData() {
+  const C = controlModel(), N = wsN;
+  const na = (() => { try { return notAudited().filter(x => S.showOld || x.m >= winStart()); } catch (e) { return []; } })();
+  const mf = (() => { try { return missingFiles(); } catch (e) { return []; } })();
+  const today = new Date().toISOString().slice(0, 7);
+  const rows = Object.values(C.cell).filter(r => C.months.includes(r.m));
+  // the numbers on top count exactly the months shown (before: all 6 months while the lists showed 3)
+  const T = { profit: 0, saleProfit: 0, risk: 0, locked: 0, open: 0, bad: 0, warn: 0, missing: 0, cells: 0 };
+  rows.forEach(r => { const k = r.a.id + '|' + r.m; T.cells++; T.profit += r.A.profit || 0; T.saleProfit += C.sv[k] != null ? C.sv[k] : (r.A.profit || 0); T.risk += r.risk || 0; if (r.locked) T.locked++; else T.open++; T.bad += r.bad || 0; T.warn += r.warn || 0; T.missing += (r.missing || []).length; });
+  C.T = T;
+  const ready = rows.filter(r => !r.locked && !r.bad && r.m < today).sort((x, y) => x.m < y.m ? -1 : 1);
+  const blocked = rows.filter(r => !r.locked && r.bad && r.m < today);
+  const locked = rows.filter(r => r.locked);
+  const todo = [];
+  na.forEach(x => todo.push({ type: 'cannot', a: x.a, m: x.m, t: `Cannot audit yet – missing ${x.need.join(', ') || 'the main report'}`, how: 'Put the file in the same Drive folder; the audit starts by itself.', money: 0 }));
+  C.todo.forEach(x => todo.push({ type: x.s === 'bad' ? 'bad' : 'warn', a: x.a, m: x.m, t: x.t.replace(/<[^>]+>/g, ''), money: x.money || 0, kind: x.kind }));
+  return { C, N, na, mf, ready, blocked, locked, todo };
+}
+const CR_TYPE = { cannot: ['Cannot audit', 'p-bad'], bad: ['Mistake', 'p-bad'], warn: ['To check', 'p-warn'] };
+function crOverview(D) {
+  const { C, N } = D, col = r => !r ? 'none' : r.locked ? 'lock' : r.bad ? 'red' : (r.warn || r.missing.length) ? 'amber' : 'green', lab = { lock: 'Locked', red: 'Mistakes', amber: 'To check', green: 'Clean' };
+  const withData = C.accts.filter(a => C.months.some(m => C.cell[a.id + '|' + m])), empty = C.accts.length - withData.length, list = S.cr.empty ? C.accts : withData;
+  return `<div class="crbar"><button class="btn sm" data-act="toggleOld">${S.showOld ? 'Only the last 3 months' : 'Older months too'}</button>${empty ? `<button class="btn sm" data-act="crEmpty">${S.cr.empty ? 'Hide' : 'Show'} ${empty} account${empty > 1 ? 's' : ''} with no files in these months</button>` : ''}</div>
+  <div class="crleg"><span><i style="background:var(--ok)"></i>Clean – nothing to do</span><span><i style="background:var(--warn)"></i>To check</span><span><i style="background:var(--bad)"></i>Mistakes – fix first</span><span><i style="background:var(--slate)"></i>Locked (closed)</span><span>Tap a box to open that audit.</span></div>
+  <div style="overflow-x:auto"><table class="crgrid"><thead><tr><th>Account</th>${C.months.map(m => `<th>${esc(MLL(m))}</th>`).join('')}</tr></thead><tbody>
+  ${list.map(a => `<tr><td class="acc"><b>${esc(a.name)}</b><small>${esc(a.Platform || a.platform || '')}${a.va ? ' · VA ' + esc(a.va) : ''}</small>
+    <select class="in" data-cracc="${esc(a.id)}" aria-label="Actions for ${esc(a.name)}" style="margin-top:6px;font-size:13px;padding:4px 6px"><option value="">Actions…</option><option value="acctPdf">Report PDF</option><option value="partnerPdf">Partner statement</option><option value="partnerWa">Copy WhatsApp text</option></select></td>
+    ${C.months.map(m => { const r = C.cell[a.id + '|' + m], c = col(r); if (!r) return `<td><span class="chip none">–</span></td>`; const sp = C.sv[a.id + '|' + m];
+      return `<td><a class="chip ${c}" data-act="rvOpen" data-a="${esc(a.id)}" data-m="${esc(m)}"><b>${lab[c]}</b><br>Profit ${N(sp != null ? sp : r.A.profit || 0)}${r.bad ? `<br>${r.bad} mistake${r.bad > 1 ? 's' : ''}` : ''}${r.warn ? `<br>${r.warn} to check` : ''}${r.missing.length ? `<br>Missing ${r.missing.length} file${r.missing.length > 1 ? 's' : ''}` : ''}</a></td>`; }).join('')}</tr>`).join('')}
+  </tbody></table></div>`;
+}
+function crTodo(D) {
+  const accts = [...new Map(D.todo.map(x => [x.a.id, x.a])).values()].sort((x, y) => x.name.localeCompare(y.name));
+  let L = D.todo.filter(x => (!S.cr.type || x.type === S.cr.type) && (!S.cr.acct || x.a.id === S.cr.acct));
+  const cnt = t => D.todo.filter(x => x.type === t).length, owner = (K.prefs.viewAs || 'Owner') === 'Owner';
+  let q = ''; try { q = sugCard(); } catch (e) { }
+  return `<p class="note">Work from the top: <b>red first</b> (they change the money), then yellow. Each line says what is wrong; <b>Open</b> takes you to it.</p>
+  <div class="crbar"><label>Show <select class="in" data-crf="type"><option value="">Everything (${D.todo.length})</option>${Object.entries(CR_TYPE).map(([k, v]) => cnt(k) ? `<option value="${k}" ${S.cr.type === k ? 'selected' : ''}>${v[0]} (${cnt(k)})</option>` : '').join('')}</select></label>
+  <label>Account <select class="in" data-crf="acct"><option value="">All accounts</option>${accts.map(a => `<option value="${esc(a.id)}" ${S.cr.acct === a.id ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></label>
+  <button class="btn sm" data-act="crCopyTodo">Copy this list</button></div>
+  ${L.length ? `<div style="overflow-x:auto"><table class="tbl crlist"><tr><th>#</th><th>Type</th><th>Account · month</th><th>What is wrong / what to do</th><th class="r">Money</th><th></th></tr>
+  ${L.slice(0, S.cr.n).map((x, i) => `<tr><td class="num">${i + 1}</td><td><span class="pill ${CR_TYPE[x.type][1]}">${CR_TYPE[x.type][0]}</span></td><td><b>${esc(x.a.name)}</b><br><small>${esc(MLL(x.m))}</small></td><td class="what">${esc(x.t)}${x.how ? `<div class="note">${esc(x.how)}</div>` : ''}</td><td class="r">${x.money ? D.N(x.money) : ''}</td>
+    <td>${x.type === 'cannot' ? '' : `<button class="btn sm" data-act="rvOpen" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">Open</button>`}${owner && (x.kind === 'afterLock' || x.kind === 'ready') ? ` <button class="btn sm pri" data-act="relock" data-a="${esc(x.a.id)}" data-m="${esc(x.m)}">${x.kind === 'ready' ? 'Approve and lock' : 'Accept and lock again'}</button>` : ''}</td></tr>`).join('')}</table></div>
+  ${L.length > S.cr.n ? `<button class="btn" data-act="crMore">Show ${Math.min(50, L.length - S.cr.n)} more (${L.length - S.cr.n} left)</button>` : ''}` : '<p><span class="pill p-ok">✓ Nothing to do here</span></p>'}
+  ${q ? `<details class="crhelp" style="margin-top:14px"><summary>Quick fixes – orders without a cost that have a likely answer</summary>${q.replace(/^<div class="card">/, '<div>')}</details>` : ''}`;
+}
+function crMissing(D) {
+  const M = D.mf; if (!M.length) return '<p><span class="pill p-ok">✓ No files missing for the last 3 months</span></p>';
+  return `<p class="note">These reports are needed to finish the audit. Press <b>Copy message</b> and paste it in WhatsApp for the VA. When the files are in the Drive folder, the tool reads them by itself.</p>
+  <div class="crbar"><button class="btn pri" data-act="missingCopy">Copy message for all (${M.length})</button></div>
+  <div style="overflow-x:auto"><table class="tbl crlist"><tr><th>#</th><th>Account</th><th>VA</th><th>Month</th><th>Missing file</th><th></th></tr>
+  ${M.map((x, i) => `<tr><td class="num">${i + 1}</td><td><b>${esc(x.a.name)}</b></td><td>${esc(x.a.va || '–')}</td><td>${esc(MLL(x.m))}</td><td>${x.need.map(n => `<span class="pill p-warn" style="margin:2px">${esc(n)}</span>`).join(' ')}</td><td><button class="btn sm" data-act="crCopyOne" data-i="${i}">Copy message</button></td></tr>`).join('')}</table></div>`;
+}
+function crClose(D) {
+  const owner = (K.prefs.viewAs || 'Owner') === 'Owner', N = D.N, cut = typeof mcCutDate === 'function' ? mcCutDate : m => '';
+  const today = new Date().toISOString().slice(0, 10);
+  return `<p class="note">A month is <b>closed</b> when its numbers are approved and locked. After that nothing changes without showing it. Close months in order: oldest first.</p>
+  <h3>Ready to lock (${D.ready.length})</h3>${D.ready.length ? `<div style="overflow-x:auto"><table class="tbl crlist"><tr><th>#</th><th>Account · month</th><th class="r">Profit</th><th>Status</th><th></th></tr>${D.ready.map((r, i) => `<tr><td class="num">${i + 1}</td><td><b>${esc(r.a.name)}</b> · ${esc(MLL(r.m))}</td><td class="r">${N(r.A.profit || 0)}</td><td>${r.warn ? `<span class="pill p-warn">${r.warn} to check</span>` : '<span class="pill p-ok">Clean</span>'}${today > cut(r.m) && cut(r.m) ? ' <span class="pill p-bad">past closing day</span>' : ''}</td>
+    <td><button class="btn sm" data-act="rvOpen" data-a="${esc(r.a.id)}" data-m="${esc(r.m)}">Open</button>${owner ? ` <button class="btn sm pri" data-act="relock" data-a="${esc(r.a.id)}" data-m="${esc(r.m)}">Approve and lock</button>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="note">None yet.</p>'}
+  <h3>Fix first, then lock (${D.blocked.length})</h3>${D.blocked.length ? `<div style="overflow-x:auto"><table class="tbl crlist"><tr><th>#</th><th>Account · month</th><th>Why not yet</th><th></th></tr>${D.blocked.map((r, i) => `<tr><td class="num">${i + 1}</td><td><b>${esc(r.a.name)}</b> · ${esc(MLL(r.m))}</td><td><span class="pill p-bad">${r.bad} mistake${r.bad > 1 ? 's' : ''}</span></td><td><button class="btn sm" data-act="rvOpen" data-a="${esc(r.a.id)}" data-m="${esc(r.m)}">Open</button></td></tr>`).join('')}</table></div>` : '<p class="note">None.</p>'}
+  <details class="crhelp"><summary>Already locked (${D.locked.length})</summary>${D.locked.length ? `<table class="tbl">${D.locked.map(r => { const lk = K.locks[r.a.id + '|' + r.m] || {}; return `<tr><td>${esc(r.a.name)} · ${esc(MLL(r.m))}</td><td class="r">${N(lk.profit != null ? lk.profit : r.A.profit || 0)}</td><td><small>${esc(String(lk.at || '').slice(0, 10))} ${esc(lk.approvedBy || lk.by || '')}</small></td></tr>`; }).join('')}</table>` : '<p class="note">No month is locked yet.</p>'}</details>`;
+}
+V.control = function () {
+  let D; try { D = crData(); } catch (e) { logErr(e, 'control'); return `<div class="card"><h2>Control room</h2><p>Could not build: ${esc(e.message)}</p></div>`; }
+  const { C, N } = D, T = C.T, tab = S.cr.tab;
+  if (!C.accts.length) return CR_CSS + `<div class="card crhead"><h1>Control room</h1><p class="lead">No audits yet. Add files or a Drive link and every account and month appears here.</p><button class="btn pri" data-act="goAdd12">Add files</button></div>`;
+  const tile = (k, v, h, cls, go) => `<button class="${cls || ''}" data-act="crTab" data-t="${go}"><span>${k}</span><b>${v}</b>${h ? `<small>${h}</small>` : ''}</button>`;
+  const TABS = [['overview', '1 · Overview', ''], ['todo', '2 · To do', D.todo.length], ['missing', '3 · Files missing', D.mf.length], ['close', '4 · Close months', D.ready.length]];
+  const body = tab === 'todo' ? crTodo(D) : tab === 'missing' ? crMissing(D) : tab === 'close' ? crClose(D) : crOverview(D);
+  return CR_CSS + `<div class="card crhead">
+  <div class="row between" style="flex-wrap:wrap;gap:8px"><h1>Control room</h1><button class="btn sm" data-act="crCopySum">Copy summary for WhatsApp</button></div>
+  <p class="lead">The whole business on one screen: which accounts and months are clean, what is wrong, what is missing – and what to do next.</p>
+  <details class="crhelp"${K.prefs.crHelpSeen ? '' : ' open'}><summary>How to use the Control room</summary><ol>
+   <li><b>Look at the numbers</b> below. Tap any number to open the list behind it.</li>
+   <li><b>2 · To do</b> – one numbered work list. Fix the <b>red</b> lines first (they change the money), then the yellow. <b>Open</b> takes you to the order or file.</li>
+   <li><b>3 · Files missing</b> – press <b>Copy message</b> and send it to the VA on WhatsApp. New files in Drive are read by themselves.</li>
+   <li><b>4 · Close months</b> – when a month has no mistakes, press <b>Approve and lock</b>. Locked months cannot change silently.</li>
+   <li><b>1 · Overview</b> – the board of all accounts and months by colour. Use <b>Actions…</b> on an account for its PDF report, partner statement or WhatsApp text.</li></ol>
+   <button class="btn sm" data-act="crHelpOk">Got it – keep this closed</button></details>
+  <div class="crt">${tile('Profit (sale month)', N(T.saleProfit), 'by payment month ' + N(T.profit), '', 'overview')}${tile('Money not proven yet', N(T.risk), 'no cost · on hold · unmatched AliExpress', T.risk ? 'warn' : 'ok', 'todo')}${tile('Mistakes', T.bad, 'fix first', T.bad ? 'bad' : 'ok', 'todo')}${tile('To check', T.warn, 'look once', T.warn ? 'warn' : 'ok', 'todo')}${tile('Files missing', D.mf.length, 'reports to ask for', D.mf.length ? 'warn' : 'ok', 'missing')}${tile('Months', T.cells, `${T.locked} locked · ${D.ready.length} ready to lock`, '', 'close')}</div>
+  <div class="crtabs" role="tablist">${TABS.map(([k, l, n]) => `<button role="tab" class="${tab === k ? 'on' : ''}" data-act="crTab" data-t="${k}">${l}${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>
+  ${body}</div>`;
+};
+function crSummary() { const D = crData(), T = D.C.T, N = D.N;
+  return [`Audit Desk – Control room (${new Date().toLocaleDateString('en-GB')})`, `Profit: ${N(T.saleProfit)} · Not proven yet: ${N(T.risk)}`, `Mistakes: ${T.bad} · To check: ${T.warn} · Files missing: ${D.mf.length}`, `Months: ${T.cells} (${T.locked} locked, ${D.ready.length} ready to lock)`, '',
+    'Top to do:', ...D.todo.slice(0, 10).map((x, i) => `${i + 1}. ${CR_TYPE[x.type][0]} – ${x.a.name} ${MLL(x.m)}: ${x.t.slice(0, 140)}${x.money ? ' (' + N(x.money) + ')' : ''}`)].join('\n'); }
+async function crCopy(t, ok) { try { await navigator.clipboard.writeText(t); toast(ok || 'Copied.'); } catch (e) { layer(`<div class="card"><h2>Copy this</h2><textarea style="width:100%;height:260px">${esc(t)}</textarea><button class="btn" data-act="close">Close</button></div>`); } }
+Object.assign(ACT, {
+  crTab: el => { S.cr.tab = el.dataset.t; S.cr.n = 25; render(); },
+  crEmpty: () => { S.cr.empty = !S.cr.empty; render(); },
+  crMore: () => { S.cr.n += 50; render(); },
+  crHelpOk: () => { K.prefs.crHelpSeen = true; save('prefs'); render(); },
+  crCopySum: () => crCopy(crSummary(), 'Summary copied. Paste it in WhatsApp.'),
+  crCopyTodo: () => { const D = crData(); const L = D.todo.filter(x => (!S.cr.type || x.type === S.cr.type) && (!S.cr.acct || x.a.id === S.cr.acct)); crCopy(L.map((x, i) => `${i + 1}. ${CR_TYPE[x.type][0]} – ${x.a.name} ${MLL(x.m)}: ${x.t}${x.money ? ' (' + D.N(x.money) + ')' : ''}`).join('\n'), 'List copied.'); },
+  crCopyOne: el => { const M = missingFiles(), x = M[+el.dataset.i]; if (x) crCopy(missingText([x]), 'Message copied. Paste it in WhatsApp for ' + (x.a.va || 'the VA') + '.'); }
+});
+document.addEventListener('change', e => { const t = e.target; if (!t) return;
+  if (t.dataset && t.dataset.crf) { S.cr[t.dataset.crf] = t.value; S.cr.n = 25; render(); }
+  if (t.dataset && t.dataset.cracc && t.value) { const act = t.value; t.value = ''; if (ACT[act]) ACT[act]({ dataset: { a: t.dataset.cracc } }); } });
+if (typeof GO_HELP !== 'undefined') GO_HELP.control = 'Control room: the whole business on one screen. 1 Overview · 2 To do · 3 Files missing · 4 Close months.';
 </script>
 </body></html>
