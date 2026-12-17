@@ -3,14 +3,14 @@
 // 2. Works while the tool is closed: every hour it looks in the Drive folders you gave the tool,
 //    notes new files, and emails the owner (new files arrived; on the 5th and 10th: files still missing).
 // Settings (Cloudflare › Worker › Settings): GOOGLE_CLIENT_ID (text), GOOGLE_CLIENT_SECRET (secret),
-//   ALLOWED_ORIGIN (text, https://aemporio6.github.io). Binding: KV namespace named AD. Cron trigger: 0 * * * *
+//   ALLOWED_ORIGIN (text, comma separated: https://aemporio6.github.io,https://audit.moreorderz.com). Binding: KV namespace named AD. Cron trigger: 0 * * * *
 // No audit data is kept here: only the folder IDs, file names seen, and the short status the tool sends.
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', ...h } });
 
 function cors(env, req) {
   const o = req.headers.get('Origin') || '';
-  const ok = o === env.ALLOWED_ORIGIN;
+  const ok = String(env.ALLOWED_ORIGIN || '').split(',').map(x => x.trim()).filter(Boolean).includes(o); // one or more origins, comma separated
   return { ok, h: ok ? { 'Access-Control-Allow-Origin': o, 'Access-Control-Allow-Methods': 'POST, GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Vary': 'Origin' } : {} };
 }
 
