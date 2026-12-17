@@ -8,6 +8,8 @@ W="$HOME/domains/audit.moreorderz.com/public_html"
 cd "$R"
 git fetch -q --depth 1 origin main
 git reset -q --hard origin/main
+# run the NEW copy of this script (a changed deploy script must take effect in the same run)
+[ -z "${AD_REEXEC:-}" ] && AD_REEXEC=1 exec sh "$R/server/deploy.sh"
 mkdir -p "$W/ocr"
 cp -f index.html privacy.html manifest.webmanifest sw.js "$W/"
 mkdir -p "$W/icons" "$W/lib"; cp -rf icons/. "$W/icons/"; [ -d lib ] && cp -rf lib/. "$W/lib/"

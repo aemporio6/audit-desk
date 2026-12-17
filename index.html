@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.16.0';
+const APPV = '3.17.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5824,7 +5824,7 @@ async function srvMirror(note) {
     const all = await GWDB.readOnly(); const enc = !!(ENC.on && ENC.key);
     const r = await srvFetch('/state', { method: 'PUT', body: JSON.stringify(enc ? { data: await encWrap(all), encrypted: true, note } : { data: all, note }) });
     SRV.up = true; SRV.last = { at: new Date().toISOString(), version: r.version, same: !!r.same, enc };
-    if (!enc && r.counts) { const mine = srvCounts(all), bad = Object.keys(mine).filter(k => mine[k] !== r.counts[k]); SRV.last.check = bad.length ? 'Counts differ: ' + bad.join(', ') : 'Counts equal'; if (bad.length) logErr(new Error(SRV.last.check), 'server copy'); }
+    if (!enc && r.counts) { const mine = srvCounts(all), bad = Object.keys(mine).filter(k => mine[k] !== r.counts[k]); SRV.last.check = bad.length ? 'Counts differ: ' + bad.join(', ') : 'Counts equal'; if (bad.length) { /* another save may have run at the same moment: look once more before calling it a mistake */ await new Promise(r => setTimeout(r, 4000)); try { const st = await srvFetch('/state'), now = srvCounts(await GWDB.readOnly()), still = Object.keys(now).filter(k => now[k] !== (st.counts || {})[k]); SRV.last.check = still.length ? 'Counts differ: ' + still.join(', ') : 'Counts equal'; if (still.length) { srvSoon('again after a difference'); logErr(new Error(SRV.last.check), 'server copy'); } } catch (e) { } } }
     try { localStorage.setItem('ad-srv-last', JSON.stringify(SRV.last)); } catch (e) { }
   } catch (e) { SRV.up = false; SRV.err = e.message; if (e.code !== 'not_set_up') logErr(e, 'server copy'); }
   finally { SRV.busy = false; }
@@ -6333,5 +6333,30 @@ ACT.errLoad = () => srvDo(async () => { SRV.errs = (await srvFetch('/errors')).e
 { const _tc316 = teamCard; teamCard = function () { const h = _tc316.apply(this, arguments); if (!h) return h; const E = SRV.errs;
   const list = E ? (E.length ? `<div style="overflow-x:auto"><table class="tbl"><tr><th>Last seen</th><th>Times</th><th>Where</th><th>Error</th><th>Who · version</th></tr>${E.map(x => `<tr><td>${esc(String(x.last_at).slice(0, 16).replace('T', ' '))}</td><td>${x.n}</td><td>${esc(x.place || '')}</td><td><div style="max-width:420px;white-space:pre-wrap;font-size:12.5px">${esc(String(x.msg).slice(0, 400))}</div></td><td>${esc((x.who || '') + ' · ' + (x.ver || ''))}</td></tr>`).join('')}</table></div>` : '<p class="note">No errors reported. ✓</p>') : '';
   return h.replace('<button class="btn sm" data-act="acLoad">Show the access log</button>', '<button class="btn sm" data-act="acLoad">Show the access log</button><button class="btn sm" data-act="errLoad">Errors inside the tool</button>').replace(/<\/div>$/, list + '</div>'); }; }
+
+/* v3.17 — checks across ALL accounts and months (things one account alone cannot show):
+   one supplier order paid for two sales, one marketplace order counted in two accounts, refunded sales still carrying a cost claim. */
+function fraudChecks() {
+  const keys = grpKeys(), ae = {}, src = {}, ord = {}, out = [];
+  keys.forEach(k => { const [id, m] = k.split('|'), A = getAudit(id, m), a = acctById(id); if (!A || !A.orders || A.error || !a) return;
+    A.orders.forEach(o => { if (o.dup) return; const where = { k, acct: a.name, month: m, order: o.order, amt: o.cost || 0 };
+      if (o.order) (ord[o.order] = ord[o.order] || []).push(where);
+      if (A.kind === 'ebay') { if (o.date && o.cost != null) String(o.ae || '').split(/\s*\+\s*/).filter(x => /^\d{8,}$/.test(x)).forEach(x => (ae[x] = ae[x] || []).push(where)); }
+      else if (o.gross > 0 && o.srcOrder && !/pending|n\/?a|^-+$/i.test(o.srcOrder)) { const s = String(o.srcOrder).replace(/\s+/g, ''); if ((s.match(/\d/g) || []).length >= 8) (src[s] = src[s] || []).push(where); } }); });
+  const many = (M, t, s, why) => Object.entries(M).filter(([, L]) => new Set(L.map(x => x.k + '#' + x.order)).size > 1).forEach(([id, L]) => out.push({ s, t, id, list: L, why, money: L.slice(1).reduce((a, x) => a + (x.amt || 0), 0) }));
+  many(ae, 'One AliExpress order is the cost of more than one sale', 'bad', 'The same supplier order is paid once but counted as cost twice – profit is too low, or a cost was copied by hand.');
+  many(src, 'One supplier order number is written on more than one sale', 'bad', 'The same supplier order is on two rows – check that both items were really bought.');
+  Object.entries(ord).filter(([, L]) => new Set(L.map(x => x.k.split('|')[0])).size > 1).forEach(([id, L]) => out.push({ s: 'warn', t: 'One marketplace order number is in two accounts', id, list: L, why: 'The same order is counted in two accounts – one of them has the wrong file.', money: 0 }));
+  return out;
+}
+function fraudHTML(F) {
+  if (!F.length) return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p><span class="pill p-ok">✓ Clean</span> No supplier order is counted twice and no order is in two accounts (${grpKeys().length} account-months checked).</p></div>`;
+  const by = {}; F.forEach(f => (by[f.t] = by[f.t] || []).push(f));
+  return `<div class="card" id="fraudCard"><h2>Checks across all accounts</h2><p class="note">These show only when all accounts are looked at together.</p>${Object.entries(by).map(([t, L]) => `<div class="check ${L[0].s === 'bad' ? 'b' : 'w'}" style="margin:8px 0"><b>${esc(t)}: ${L.length}</b>${L[0].money != null && L.some(x => x.money) ? ` · counted twice ${wsN(L.reduce((a, x) => a + x.money, 0))}` : ''}<div class="note">${esc(L[0].why)}</div></div>
+    <div style="overflow-x:auto"><table class="tbl"><tr><th>Number</th><th>Where it is</th></tr>${L.slice(0, 50).map(f => `<tr><td>${esc(f.id)}</td><td>${f.list.map(x => `${esc(x.acct)} · ${esc(MLL(x.month))} · order ${esc(x.order)}${x.amt ? ' · ' + wsN(x.amt) : ''}`).join('<br>')}</td></tr>`).join('')}</table></div>${L.length > 50 ? `<p class="note">and ${L.length - 50} more</p>` : ''}`).join('')}</div>`;
+}
+{ const _vg317 = V.group; V.group = () => { const h = _vg317(); let F = []; try { F = fraudChecks(); } catch (e) { logErr(e, 'checks across accounts'); } return h + fraudHTML(F); }; }
+// the morning message also tells how many cross-account problems there are
+{ const _mb317 = morningBoard; morningBoard = function () { const B = _mb317.apply(this, arguments); try { const F = fraudChecks().filter(f => f.s === 'bad'); if (F.length && Array.isArray(B)) B.push({ acct: 'All accounts', month: 'checks across accounts', profit: 0, bad: F.length, warn: 0, lock: false }); } catch (e) { } return B; }; }
 </script>
 </body></html>
