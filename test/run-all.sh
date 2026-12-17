@@ -7,6 +7,8 @@ step "script syntax" node -e "const s=require('fs').readFileSync('index.html','u
 step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && git diff --quiet -- test/golden/expected.json'
 step "screens and readers" node test/review.test.js
 step "Cloudflare helper" node test/helper.test.mjs
+step "Server API (Hostinger)" test/api.test.sh
+step "Server copy and connections in the tool" node test/server-ui.test.js
 step "New audit page" node test/ws.test.js
 step "golden test (fake data)" node test/golden.test.js
 step "VA cost higher than AliExpress is caught" node test/golden.test.js test/golden-va

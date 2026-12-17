@@ -1,0 +1,53 @@
+#!/bin/bash
+# Audit Desk API: runs index.php on PHP's own server with SQLite and a fake Google check. No network, no MySQL needed.
+set -u; cd "$(dirname "$0")/.."; T=$(mktemp -d); fails=0
+cat > "$T/config.php" <<PHP
+<?php return ['dsn' => 'sqlite:$T/ad.db', 'owners' => ['owner@example.com'], 'google_client_id' => 'cid',
+  'google_tokeninfo' => function (\$t) { return \$t === 'good' ? ['email' => 'owner@example.com', 'aud' => 'cid'] : (\$t === 'other' ? ['email' => 'x@example.com', 'aud' => 'cid'] : null); },
+  'mo_http' => function (\$m, \$u, \$k, \$b) { if (str_ends_with(\$u, '/ping')) return ['code' => 200, 'json' => ['ok' => true], 'error' => '']; if (str_ends_with(\$u, '/export')) return ['code' => 200, 'json' => ['ok' => true, 'data' => ['orders' => [1,2,3]]], 'error' => '']; return ['code' => 200, 'json' => ['ok' => true, 'got' => count(\$b['data'] ?? [])], 'error' => '']; },
+  'origins' => ['https://audit.moreorderz.com']];
+PHP
+AD_CONFIG="$T/config.php" php api/index.php install >/dev/null || { echo "FAIL install"; exit 1; }
+AD_CONFIG="$T/config.php" php -S 127.0.0.1:8907 -t api api/index.php >/dev/null 2>&1 & PID=$!; sleep 0.7
+B=http://127.0.0.1:8907/index.php?r=
+c() { curl -s "$@"; }
+ok() { if echo "$2" | grep -q "$3"; then echo "PASS $1"; else echo "FAIL $1: $2"; fails=$((fails+1)); fi; }
+ok "health without data" "$(c ${B}health)" '"has_data":false'
+ok "no sign-in is refused" "$(c ${B}state)" 'sign_in'
+ok "other Google account refused" "$(c -H 'Authorization: Bearer other' ${B}state)" 'not_allowed'
+ok "bad token refused" "$(c -H 'Authorization: Bearer bad' ${B}state)" 'not_allowed'
+ok "first save" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":[{"id":"a"},{"id":"b"}],"locks":{"a|2026-11":{}}},"note":"first"}' ${B}state)" '"version":1'
+ok "same data again is not a new version" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":[{"id":"a"},{"id":"b"}],"locks":{"a|2026-11":{}}}}' ${B}state)" '"same":true'
+ok "old base version refused" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":[]},"base_version":0}' ${B}state)" 'newer_on_server'
+ok "second save" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":{"acc":[{"id":"a"}]},"base_version":1}' ${B}state)" '"version":2'
+ok "read back" "$(c -H 'Authorization: Bearer good' ${B}state)" '"accounts":1'
+ok "history kept" "$(c -H 'Authorization: Bearer good' ${B}history)" '"version":1'
+ok "bring back version 1" "$(c -X POST -H 'Authorization: Bearer good' -d '{"version":1}' ${B}restore)" '"version":3'
+ok "change log" "$(c -H 'Authorization: Bearer good' ${B}log)" 'brought back version 1'
+ok "locked data kept as text" "$(c -X PUT -H 'Authorization: Bearer good' -d '{"data":"{\"enc\":1}","encrypted":true}' ${B}state)" '"version":4'
+c -X POST -H 'Authorization: Bearer good' -d '{"version":3}' ${B}restore >/dev/null
+K=$(c -X POST -H 'Authorization: Bearer good' -d '{"name":"Test read"}' ${B}keys | php -r 'echo json_decode(stream_get_contents(STDIN),true)["key"];')
+ok "key made" "$K" 'adk_'
+ok "read key can export" "$(c -H "X-Api-Key: $K" ${B}export)" '"source":"Audit Desk"'
+ok "read key cannot write" "$(c -X PUT -H "X-Api-Key: $K" -d '{"data":{}}' ${B}state)" 'read_only'
+ok "read key cannot make keys" "$(c -X POST -H "X-Api-Key: $K" -d '{}' ${B}keys)" 'owner_only'
+ID=$(c -H 'Authorization: Bearer good' ${B}keys | php -r 'echo json_decode(stream_get_contents(STDIN),true)["keys"][0]["id"];')
+c -X DELETE -H 'Authorization: Bearer good' ${B}keys/$ID >/dev/null
+ok "switched-off key refused" "$(c -H "X-Api-Key: $K" ${B}export)" 'bad_key'
+W=$(c -X POST -H 'Authorization: Bearer good' -d '{"name":"Writer","can_write":true}' ${B}keys | php -r 'echo json_decode(stream_get_contents(STDIN),true)["key"];')
+ok "import preview" "$(c -X POST -H "X-Api-Key: $W" -d '{"preview":true,"data":{"orders":[1,2]}}' ${B}import)" '"preview":true'
+ok "import keeps data apart" "$(c -X POST -H "X-Api-Key: $W" -d '{"source":"test","data":{"orders":[1,2]}}' ${B}import)" '"connections":1'
+ok "import did not remove accounts" "$(c -H 'Authorization: Bearer good' ${B}state)" '"accounts":2'
+ok "MoreOrderz needs settings first" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}connect/moreorderz/test)" 'mo_not_set'
+ok "MoreOrderz http only refused" "$(c -X POST -H 'Authorization: Bearer good' -d '{"url":"http://x.com","key":"k"}' ${B}connect/moreorderz)" 'bad_url'
+c -X POST -H 'Authorization: Bearer good' -d '{"url":"https://app.moreorderz.com","key":"mokey123"}' ${B}connect/moreorderz >/dev/null
+ok "MoreOrderz settings hide the key" "$(c -H 'Authorization: Bearer good' ${B}connect/moreorderz)" '"key_tail":"y123"'
+ok "MoreOrderz test" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}connect/moreorderz/test)" 'MoreOrderz answered'
+ok "MoreOrderz send preview" "$(c -X POST -H 'Authorization: Bearer good' -d '{"preview":true}' ${B}connect/moreorderz/send)" '"preview":true'
+ok "MoreOrderz send" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}connect/moreorderz/send)" 'Sent to MoreOrderz'
+ok "MoreOrderz bring" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}connect/moreorderz/bring)" 'nothing replaced'
+ok "CORS for the tool's address" "$(c -i -H 'Origin: https://audit.moreorderz.com' ${B}health)" 'Access-Control-Allow-Origin: https://audit.moreorderz.com'
+ok "no CORS for others" "$(c -i -H 'Origin: https://evil.example' ${B}health | grep -c Access-Control || true)" '^0'
+ok "unknown address" "$(c ${B}nothing)" 'not_found'
+kill $PID; rm -rf "$T"
+[ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }
