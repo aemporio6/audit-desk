@@ -60,7 +60,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
     await ACT.wsReadSel(); await w(500);
     out.log = WS.log.map(x => x.st + ':' + x.name).slice(0, 20); out.logDone = WS.log.filter(x => x.st === 'done').length; out.liveShown = !!q('#wsLive');
     { const W = wsWater(wsKeys()[0]); out.ebWater = W && W.L.reduce((x, r) => x + r[2], 0) === W.profit && qa('.wsglass').length > 0; }
-    out.cards = qa('.wsacard').length; out.tiles = qa('.wst').length; out.next = (q('.wsnext') || {}).innerText || '';
+    out.board = morningBoard();     out.cards = qa('.wsacard').length; out.tiles = qa('.wst').length; out.next = (q('.wsnext') || {}).innerText || '';
     out.open = []; for (const t of qa('.wst.click').slice(0, 6)) { ACT.wsTile(t); await w(120); const L = q('#layer'); out.open.push(t.dataset.t + ':' + (L ? L.innerText.length : 0)); closeLayer(); }
     if (!wsKeys().length) { out.dbg = { ids: WS.ids.size, files: FILES.length, res: (S.results||[]).slice(0,4).map(o=>o.name+":"+(o.msgs&&o.msgs[0]&&o.msgs[0].m)), view: q("#view").innerText.slice(0,500) }; return out; }
     const a = acctById(wsKeys()[0].split('|')[0]); a.split = [{ how: 'pct', role: 'VA', v: 30, who: [] }]; render(); await w(150); const inp = q('[data-act="wsSplit"][data-k="v"]'); if (inp) { inp.value = '40'; ACT.wsSplit(inp); } out.split = a.split[0].v;
@@ -85,7 +85,7 @@ let fails = 0; const ok = (c, m) => { if (!c) { fails++; console.error('FAIL', m
   ok(r.view === 'home' && r.empty, 'Audit is the main screen and starts empty'); ok(r.focus && r.fbarHidden, 'filters are out of the way on the Audit screen'); ok(r.menuAudit, 'menu has Audit first and Dashboard');
   ok(r.rootRows >= 2 && r.listed >= 3, `Drive browser lists folders and files (${r.rootRows}, ${r.listed})`); ok(r.kept === 2 && r.basket === 2, `picks are kept when moving to another folder (${r.kept})`);
   ok(r.oneLink >= 3, 'one folder link opens the folder with its files ' + r.oneLink); ok(r.linksList && r.crumbBack, 'several links are listed; a file link is ticked at once; way back to Your links'); ok(r.liveShown && r.logDone >= 3, `the screen shows what happens per file (${r.logDone} done)`);
-  ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said'); ok(r.ebWater, 'eBay: profit worked out step by step adds up');
+  ok(r.cards >= 1 && r.tiles >= 6, `results per account with tiles (${r.cards} accounts, ${r.tiles} tiles)`); ok(r.next.length > 10, 'a next step is said'); ok(r.board.length >= 1 && r.board.every(b => b.acct && b.month && typeof b.profit === 'number'), 'morning message board: ' + JSON.stringify(r.board).slice(0, 120)); ok(r.ebWater, 'eBay: profit worked out step by step adds up');
   ok(r.open.length >= 4 && r.open.every(x => +x.split(':')[1] > 40), 'every tile opens its details ' + r.open.join(' '));
   ok(r.split === 40, 'a share can be changed on the tile'); ok(r.leak === 0, 'a background read does not appear in the audit');
   ok(r.copySame, 'a second copy of the same sheet goes to the same account and is counted once'); ok(r.obAcct === 'OnBuy Test/OnBuy', 'OnBuy order sheet gets its own OnBuy account ' + r.obAcct);

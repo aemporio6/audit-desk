@@ -323,10 +323,10 @@ function ad_route(): void {
     ad_out(200, $res + ['counts' => $counts, 'message' => 'MoreOrderz data brought in (kept apart, nothing replaced).']);
   }
   // ---- backups ----
-  if ($path === '/backups' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ['ok' => true, 'keep' => AD_KEEP + ['yearly' => 'for ever'], 'drill' => json_decode((string)ad_setting('backup_drill'), true), 'backups' => ad_backup_list()]); }
+  if ($path === '/backups' && $method === 'GET') { $who = ad_caller(); /* owner, or a key (the helper copies backups into Drive) */ ad_out(200, ['ok' => true, 'keep' => AD_KEEP + ['yearly' => 'for ever'], 'drill' => json_decode((string)ad_setting('backup_drill'), true), 'backups' => ad_backup_list()]); }
   if ($path === '/backups/now' && $method === 'POST') { $who = ad_caller(); ad_need_owner($who); ad_out(200, ad_backup_make($who['who'])); }
   if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/file$#', $path, $m) && $method === 'GET') {
-    $who = ad_caller(); ad_need_owner($who); $r = ad_backup_read($m[1]);
+    $who = ad_caller(); ad_log($who['who'], 'backup_read', ['date' => $m[1]]); $r = ad_backup_read($m[1]);
     header('Content-Type: application/gzip'); header('Content-Disposition: attachment; filename="Audit Desk backup ' . $m[1] . '.json.gz"'); header('Cache-Control: no-store'); readfile($r['file']); exit;
   }
   if (preg_match('#^/backups/(\d{4}-\d{2}-\d{2})/restore$#', $path, $m) && $method === 'POST') {

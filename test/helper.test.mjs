@@ -31,4 +31,21 @@ r = await call('/run', { key }); ok(r.j.fresh === 0 && mails.length === 1, 'noth
 const n = await call('/news', { key }); ok(n.j.news.length === 1 && n.j.connected && n.j.lastRun.ok, 'the tool can read what is new');
 await call('/news', { key, clear: true }); ok((await call('/news', { key })).j.news.length === 0, 'news cleared after the tool read it');
 ok((await call('/status', { key, month: 'November 2026', missing: [{ acct: 'VOZU', need: ['bank statement'] }], text: 'Files needed', summary: '1 mistake' })).j.ok, 'status kept for the reminders');
+// ---- own server: backups into Drive while the tool is closed, morning message ----
+const bkDrive = {}; let up = 0, trashed = 0; const SK = 'adk_' + 'a'.repeat(48);
+globalThis.fetch = (f => async (u, o = {}) => { u = String(u); const R = (j, s = 200) => new Response(JSON.stringify(j), { status: s, headers: { 'Content-Type': 'application/json' } });
+  if (u.startsWith('https://audit.moreorderz.com/api/')) { if ((o.headers || {})['X-Api-Key'] !== SK) return R({ error: 'bad_key' }, 403);
+    if (u.endsWith('r=backups')) return R({ backups: [{ date: '2026-12-16', sha256: 's16' }, { date: '2026-12-17', sha256: 's17' }] });
+    if (u.includes('/file')) return new Response(new Uint8Array([31, 139, 8, 0])); }
+  if (u.includes('upload/drive/v3/files')) { up++; return R({ id: 'U' + up }); }
+  if (u.includes('drive/v3/files') && (o.method || 'GET') === 'GET') { const q = new URL(u).searchParams.get('q') || ''; if (q.includes(' Backups')) return R({ files: [{ id: 'BKF' }] }); if (q.includes("'BKF' in parents")) return R({ files: [{ id: 'old', appProperties: { adBackup: '1', date: '2025-06-03', sha256: 'x' } }, { id: 'same', appProperties: { adBackup: '1', date: '2026-12-16', sha256: 's16' } }] }); }
+  if (/drive\/v3\/files\/[^?]+$/.test(u) && o.method === 'PATCH') { trashed++; return R({}); }
+  return f(u, o); })(globalThis.fetch);
+ok((await call('/server', { key, url: 'https://evil.example/api', server_key: SK })).s === 400, 'only your own server address is accepted');
+ok((await call('/server', { key, url: 'https://audit.moreorderz.com/api', server_key: SK })).j.ok, 'the tool gives the helper a server key');
+const bs = await call('/backup-sync', { key }); ok(bs.j.added === 1 && bs.j.removed === 1 && up === 1 && trashed === 1, 'backups: the missing day is copied into Drive, the dropped one goes to the bin, the same one is left alone');
+await call('/status', { key, month: 'December 2026', missing: [{ acct: 'VOZU', need: ['bank statement'] }], text: '', summary: '', board: [{ acct: 'VCOM', month: 'Nov 2026', profit: 123456, bad: 2, warn: 1 }, { acct: 'Mani', month: 'Oct 2026', profit: 5000, lock: true }] });
+const before = mails.length; const mo = await call('/morning', { key }); const last = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
+ok(mo.j.ok && mails.length === before + 1, 'morning message sent');
+ok(last.includes('VCOM · Nov 2026: profit £1,234.56 · 2 mistakes') && last.includes('Mani · Oct 2026: profit £50.00 · locked') && last.includes('VOZU: bank statement') && last.includes('BACKUPS: 2 kept, newest 2026-12-17'), 'morning message names accounts, missing files and backups');
 console.log(fails ? `${fails} FAILED` : 'ALL HELPER TESTS PASS'); process.exitCode = fails ? 1 : 0;

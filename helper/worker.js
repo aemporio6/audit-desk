@@ -58,6 +58,45 @@ async function mail(env, tok, subject, text) {
   return r.ok;
 }
 
+// ---------- your own server (audit.moreorderz.com): backups into Drive while the tool is closed, and the morning message ----------
+async function srv(env, path) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return null; const r = await fetch(S.url + '/index.php?r=' + path, { headers: { 'X-Api-Key': S.key } }); if (!r.ok) throw new Error('server ' + r.status); return r; }
+const BK_FOLDER = 'Audit Desk – Backups';
+async function backupSync(env, tok) {
+  const L = ((await (await srv(env, 'backups')).json()).backups) || []; if (!L.length) return { added: 0, removed: 0 };
+  const H = { Authorization: 'Bearer ' + tok };
+  let fid = (await drive(tok, `name = '${BK_FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and 'me' in owners and trashed = false`, 'files(id)'))[0];
+  fid = fid ? fid.id : (await (await fetch('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: BK_FOLDER, mimeType: 'application/vnd.google-apps.folder' }) })).json()).id;
+  const D = await drive(tok, `'${fid}' in parents and trashed = false and appProperties has { key='adBackup' and value='1' }`, 'files(id,name,appProperties)');
+  const have = {}; D.forEach(f => { const d = (f.appProperties || {}).date; if (d) have[d] = f; });
+  let added = 0, removed = 0;
+  const trash = id => fetch(`https://www.googleapis.com/drive/v3/files/${id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+  for (const b of L) { const f = have[b.date]; if (f && (f.appProperties || {}).sha256 === (b.sha256 || '')) continue; if (f) await trash(f.id);
+    const blob = await (await srv(env, `backups/${b.date}/file`)).arrayBuffer(); const bd = 'adbk' + Date.now();
+    const meta = { name: `Audit Desk backup ${b.date}.json.gz`, parents: [fid], appProperties: { adBackup: '1', date: b.date, sha256: b.sha256 || '' } };
+    const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/gzip\r\n\r\n`, blob, `\r\n--${bd}--`]);
+    const r = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { ...H, 'Content-Type': `multipart/related; boundary=${bd}` }, body }); if (r.ok) added++; }
+  const keep = new Set(L.map(b => b.date)); for (const f of D) { const d = (f.appProperties || {}).date; if (d && !keep.has(d)) { await trash(f.id); removed++; } }
+  const res = { at: new Date().toISOString(), added, removed, inServer: L.length, newest: L[L.length - 1] }; await env.AD.put('bkSync', JSON.stringify(res)); return res;
+}
+const gbp = p => (p < 0 ? '-£' : '£') + (Math.abs(p || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+async function morning(env, tok) {
+  const st = JSON.parse(await env.AD.get('status') || 'null'), news = JSON.parse(await env.AD.get('news') || '[]'), bk = JSON.parse(await env.AD.get('bkSync') || 'null');
+  let backups = null; try { backups = (await (await srv(env, 'backups')).json()).backups || []; } catch (e) { }
+  const day = new Date().toISOString().slice(0, 10), L = [`Good morning. Audit Desk – ${day}`, ''];
+  const board = (st && st.board) || [];
+  if (board.length) { const bad = board.filter(b => b.bad), warn = board.filter(b => !b.bad && b.warn);
+    L.push(bad.length ? `⚠ ${bad.length} account-month${bad.length > 1 ? 's have' : ' has'} mistakes` : '✓ No mistakes found in the latest months', '', 'ACCOUNTS (latest month)');
+    board.forEach(b => L.push(`• ${b.acct} · ${b.month}: profit ${gbp(b.profit)} · ${b.lock ? 'locked ✓' : b.bad ? `${b.bad} mistake${b.bad > 1 ? 's' : ''}` : b.warn ? `${b.warn} to check` : 'clean, ready to approve'}`));
+    L.push(''); }
+  if (st && st.missing && st.missing.length) { L.push(`FILES STILL MISSING (${st.month})`); st.missing.slice(0, 20).forEach(m => L.push(`• ${m.acct}: ${(m.need || []).join(', ')}`)); L.push(''); }
+  const fresh = news.filter(n => Date.now() - Date.parse(n.at) < 26 * 3600e3); if (fresh.length) { L.push(`NEW FILES IN DRIVE: ${fresh.length} (they are read when you open the tool)`); L.push(''); }
+  if (backups) { const nw = backups[backups.length - 1]; L.push(`BACKUPS: ${backups.length} kept, newest ${nw ? nw.date : 'none'}${bk ? `, Google Drive copy checked ${bk.at.slice(0, 10)}` : ''}`); L.push(''); }
+  if (!board.length && !(st && st.missing && st.missing.length)) L.push('Open the tool once so it can send its latest numbers for this message.', '');
+  L.push('Open Audit Desk: https://audit.moreorderz.com  (or https://aemporio6.github.io/audit-desk)');
+  const bad = board.filter(b => b.bad).length;
+  return mail(env, tok, bad ? `Audit Desk morning: ${bad} with mistakes` : 'Audit Desk morning: all clear', L.join('\n'));
+}
+
 async function hourly(env) {
   if (!env.AD) return { ok: false, why: 'no KV' };
   const tok = await accessToken(env); if (!tok) { await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), ok: false, why: 'not connected' })); return { ok: false }; }
@@ -78,6 +117,9 @@ async function hourly(env) {
     if (st && st.missing && st.missing.length) await mail(env, tok, `Audit Desk: files still missing for ${st.month}`, `${st.text}\n\nAudit Desk status from ${st.at.slice(0, 10)}: ${st.summary || ''}\nhttps://aemporio6.github.io/audit-desk\n`);
     await env.AD.put('remind', key);
   }
+  // 03:00 Pakistan (22:00 UTC, after the server backup at 21:30 UTC): copy backups into Drive · 08:00 Pakistan (03:00 UTC): morning message
+  if (hr === 22 && await env.AD.get('bkday') !== key) { try { await backupSync(env, tok); } catch (e) { await env.AD.put('bkSync', JSON.stringify({ at: new Date().toISOString(), error: String(e.message || e) })); } await env.AD.put('bkday', key); }
+  if (hr === 3 && await env.AD.get('morningDay') !== key && await env.AD.get('morningOff') !== '1') { await morning(env, tok); await env.AD.put('morningDay', key); }
   await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), ok: true, folders: folders.length, fresh: fresh.length }));
   return { ok: true, fresh: fresh.length };
 }
@@ -115,8 +157,12 @@ export default {
     const key = await env.AD.get('key'); if (!key || b.key !== key) return J({ error: 'wrong key' }, 401, c.h);
     // the tool tells the helper which Drive folders to watch, and its short status (for the reminders)
     if (url.pathname === '/watch') { const f = (b.folders || []).filter(x => x && /^[A-Za-z0-9_-]{10,}$/.test(x.id)).slice(0, 50); await env.AD.put('folders', JSON.stringify(f)); return J({ ok: true, folders: f.length }, 200, c.h); }
-    if (url.pathname === '/status') { await env.AD.put('status', JSON.stringify({ at: new Date().toISOString(), month: String(b.month || ''), missing: (b.missing || []).slice(0, 100), text: String(b.text || '').slice(0, 5000), summary: String(b.summary || '').slice(0, 500) })); return J({ ok: true }, 200, c.h); }
-    if (url.pathname === '/news') { const n = JSON.parse(await env.AD.get('news') || '[]'); if (b.clear) await env.AD.put('news', '[]'); return J({ news: n, lastRun: JSON.parse(await env.AD.get('lastRun') || 'null'), lastMail: JSON.parse(await env.AD.get('lastMail') || 'null'), connected: !!(await env.AD.get('rt')), owner: await env.AD.get('owner') }, 200, c.h); }
+    if (url.pathname === '/status') { const board = (Array.isArray(b.board) ? b.board : []).slice(0, 80).map(x => ({ acct: String(x.acct || '').slice(0, 80), month: String(x.month || '').slice(0, 30), profit: Math.round(+x.profit || 0), bad: +x.bad || 0, warn: +x.warn || 0, lock: !!x.lock })); await env.AD.put('status', JSON.stringify({ at: new Date().toISOString(), month: String(b.month || ''), missing: (b.missing || []).slice(0, 100), text: String(b.text || '').slice(0, 5000), summary: String(b.summary || '').slice(0, 500), board })); if (typeof b.morning === 'boolean') await env.AD.put('morningOff', b.morning ? '0' : '1'); return J({ ok: true }, 200, c.h); }
+    // the tool gives the helper a read key for your own server (backups into Drive, morning message)
+    if (url.pathname === '/server') { const u = String(b.url || ''); if (!/^https:\/\/audit\.moreorderz\.com\/api$/.test(u) || !/^adk_[0-9a-f]{48}$/.test(String(b.server_key || ''))) return J({ error: 'bad server settings' }, 400, c.h); await env.AD.put('server', JSON.stringify({ url: u, key: b.server_key })); return J({ ok: true }, 200, c.h); }
+    if (url.pathname === '/backup-sync') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); try { return J(await backupSync(env, tok), 200, c.h); } catch (e) { return J({ error: String(e.message || e) }, 500, c.h); } }
+    if (url.pathname === '/morning') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J({ ok: await morning(env, tok) }, 200, c.h); }
+    if (url.pathname === '/news') { const n = JSON.parse(await env.AD.get('news') || '[]'); if (b.clear) await env.AD.put('news', '[]'); return J({ news: n, lastRun: JSON.parse(await env.AD.get('lastRun') || 'null'), lastMail: JSON.parse(await env.AD.get('lastMail') || 'null'), bkSync: JSON.parse(await env.AD.get('bkSync') || 'null'), server: !!(await env.AD.get('server')), connected: !!(await env.AD.get('rt')), owner: await env.AD.get('owner') }, 200, c.h); }
     if (url.pathname === '/run') { const r = await hourly(env); return J(r, 200, c.h); }
     return J({ error: 'unknown' }, 404, c.h);
   },

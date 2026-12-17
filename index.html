@@ -1127,7 +1127,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.12.0';
+const APPV = '3.13.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5988,6 +5988,51 @@ Object.assign(ACT, {
     const all = r.encrypted ? await encUnwrap(r.data) : r.data; await GWDB.writeAll(all);
     log(`Brought back the backup of ${d}`); toast(`The day ${d} is back. Opening it…`); setTimeout(() => location.reload(), 1200);
   })
+});
+
+/* v3.13 — works while the tool is closed: the helper copies the night backups into Google Drive (03:00) and sends a morning message (08:00)
+   with every account's latest month (profit, mistakes, to check, locked), missing files, new files in Drive and the backups. */
+function morningBoard() {
+  const out = [];
+  try { reviewModel._all = true; const rv = reviewModel(); const last = {};
+    rv.rows.forEach(r => { if (!last[r.a.id] || r.m > last[r.a.id].m) last[r.a.id] = r; });
+    Object.values(last).forEach(r => { let bad = 0, warn = 0; (r.F || []).forEach(f => { if (f.s === 'bad') bad++; else if (f.s === 'warn') warn++; }); out.push({ acct: r.a.name, month: MLL(r.m), profit: r.A && r.A.profit || 0, bad, warn, lock: !!K.locks[r.a.id + '|' + r.m] }); });
+  } catch (e) { } finally { reviewModel._all = false; }
+  try { const keys = {}; activeParts('mkt_orders').forEach(p => { if (p.acct && p.month && (!keys[p.acct] || p.month > keys[p.acct])) keys[p.acct] = p.month; });
+    Object.entries(keys).forEach(([id, m]) => { const a = acctById(id), A = getAudit(id, m); if (!a || !A || !A.sheet || out.some(x => x.acct === a.name)) return; out.push({ acct: a.name, month: MLL(m), profit: A.profit || 0, bad: A.checks.filter(c => c.s === 'bad').length, warn: A.checks.filter(c => c.s === 'warn').length, lock: !!K.locks[id + '|' + m] }); });
+  } catch (e) { }
+  return out.sort((x, y) => (y.bad - x.bad) || (y.warn - x.warn) || x.acct.localeCompare(y.acct));
+}
+{ const _hc313 = helperCall; helperCall = function (path, body) { if (path === '/status' && body) { body = Object.assign({}, body, { board: morningBoard(), morning: K.prefs.morning !== false }); } return _hc313.call(this, path, body); }; }
+// give the helper a read key for the server once (so it can copy backups into Drive while the tool is closed)
+async function helperServerLink(force) {
+  if (!srvOwner() || !SRV.up || !WK.url || !HK()) return false;
+  let done = ''; try { done = localStorage.getItem('ad-helper-srv') || ''; } catch (e) { }
+  if (done && !force) return true;
+  const k = await srvFetch('/keys', { method: 'POST', body: JSON.stringify({ name: 'Cloudflare helper (backups into Drive, morning message)', can_write: false }) });
+  const r = await helperCall('/server', { url: 'https://audit.moreorderz.com/api', server_key: k.key });
+  if (r && r.ok) { try { localStorage.setItem('ad-helper-srv', new Date().toISOString()); } catch (e) { } log('Helper linked to the server (read key for backups and the morning message)'); return true; }
+  try { const L = (await srvFetch('/keys')).keys; const mine = L.find(x => x.key_tail === k.key.slice(-6)); if (mine) await srvFetch('/keys/' + mine.id, { method: 'DELETE' }); } catch (e) { }
+  return false;
+}
+setTimeout(() => { helperServerLink(false).catch(() => { }); }, 30000);
+function morningCard() {
+  if (!(typeof IS_WEB !== 'undefined' && IS_WEB) || (K.prefs.viewAs || 'Owner') !== 'Owner') return '';
+  const on = K.prefs.morning !== false, linked = (() => { try { return localStorage.getItem('ad-helper-srv') || ''; } catch (e) { return ''; } })(), st = HELPER.state || {};
+  const helper = !!(WK.url && HK());
+  return `<div class="card" id="morningCard"><h2>Works while the tool is closed</h2>
+  <ul class="proof" style="margin:6px 0 10px">
+  <li class="${helper ? 'y' : 'n'}"><i>${helper ? '✓' : '…'}</i><div>Helper connected (checks Google Drive every hour)${helper ? '' : '<small>Settings › Stay connected: press “Connect for good” once.</small>'}</div></li>
+  <li class="${linked ? 'y' : 'n'}"><i>${linked ? '✓' : '…'}</i><div>Night backups copied into Google Drive at 03:00 even when the tool is closed${st.bkSync && st.bkSync.at ? `<small>Last copy ${esc(st.bkSync.at.slice(0, 16).replace('T', ' '))} – ${st.bkSync.error ? 'problem: ' + esc(st.bkSync.error) : `${st.bkSync.added} added, ${st.bkSync.removed} removed`}</small>` : ''}</div></li>
+  <li class="${on && helper ? 'y' : 'n'}"><i>${on && helper ? '✓' : '…'}</i><div>Morning message at 08:00 (email to ${esc(GW.email || 'you')}): every account's latest month, mistakes, missing files, new files, backups</div></li></ul>
+  <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm" data-act="morningToggle">${on ? 'Switch the morning message off' : 'Switch the morning message on'}</button>${helper ? `<button class="btn sm" data-act="morningTest">Send the morning message now</button><button class="btn sm" data-act="helperLinkNow">${linked ? 'Link the helper again' : 'Link the helper to the server'}</button>` : ''}</div>
+  ${SRV.mUi ? `<div class="check w" style="margin-top:8px">${SRV.mUi}</div>` : ''}</div>`;
+}
+{ const _vset313 = V.settings; V.settings = () => { const h = _vset313(); const i = h.indexOf('<div class="card" id="bkCard"'); if (i < 0) return h + morningCard(); const end = h.indexOf('<div class="card"', i + 10); return end > 0 ? h.slice(0, end) + morningCard() + h.slice(end) : h + morningCard(); }; }
+Object.assign(ACT, {
+  morningToggle: async () => { K.prefs.morning = K.prefs.morning === false; save('prefs'); changeLog('setting', 'Morning message', null, K.prefs.morning ? 'on' : 'off', 'Settings'); try { await helperSync(true); } catch (e) { } render(); },
+  morningTest: async () => { SRV.mUi = 'Sending…'; render(); try { await helperSync(true); const r = await helperCall('/morning', {}); SRV.mUi = r && r.ok ? `Sent to ${esc(GW.email || 'your email')}. Look in your inbox.` : 'The helper could not send it. Press “Connect for good” again in Stay connected.'; } catch (e) { SRV.mUi = esc(e.message); } render(); },
+  helperLinkNow: async () => { SRV.mUi = 'Linking…'; render(); try { const ok = await helperServerLink(true); if (ok) { const r = await helperCall('/backup-sync', {}); SRV.mUi = r && !r.error ? `Linked. Google Drive backups checked now: ${r.added} added, ${r.removed} removed.` : `Linked. Drive copy: ${esc((r && r.error) || 'will run tonight')}.`; } else SRV.mUi = 'The helper did not take the key. It may need the new version (being installed).'; } catch (e) { SRV.mUi = esc(e.message); } render(); }
 });
 </script>
 </body></html>

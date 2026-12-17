@@ -53,7 +53,8 @@ ok "read back exactly as sent" "$(c -H 'Authorization: Bearer good' ${B}state)" 
 ok "backup now" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now)" '"sha256"'
 AD_CONFIG="$T/config.php" php api/index.php backup 2025-01-01 >/dev/null
 ok "backup list (today + a yearly one)" "$(c -H 'Authorization: Bearer good' ${B}backups)" '"kind":"yearly"'
-ok "backups are owner only" "$(c -H "X-Api-Key: $W" ${B}backups)" 'owner_only'
+ok "a key can list backups (for the helper)" "$(c -H "X-Api-Key: $W" ${B}backups)" '"backups"'
+ok "a key cannot make or bring back backups" "$(c -X POST -H "X-Api-Key: $W" -d '{}' ${B}backups/now)" 'owner_only'
 ok "no secrets in a backup" "$(gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c mokey123 || true)" '^0'
 D=$(date -u +%F)
 ok "backup download" "$(c -s -o $T/dl.gz -w '%{http_code}' -H 'Authorization: Bearer good' ${B}backups/$D/file; gzip -dc $T/dl.gz | head -c 40)" '200{"backup_of":"Audit Desk"'
