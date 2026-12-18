@@ -22,6 +22,10 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     const pa = await (await b.newContext()).newPage(); await pa.route('https://**', r => r.abort()); await pa.goto(base + '/'); await pa.waitForTimeout(1000);
     const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
     const want = await pa.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } return JSON.parse(AD_API.board(false)).totals; }, files);
+    // pictures are read once: text kept by fingerprint is used for the same picture on another device / the night audit
+    const oc = await pa.evaluate(async b64 => { const u = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); const r = await intake(new File([u], 'statement photo.png'), {}); const f = FILES.find(x => x.name === 'statement photo.png');
+      f.ocr = null; ocrCachePut(f, 'Barclays statement 03 Oct 2026 EBAY PAYOUT 39.74'); const keep = JSON.stringify(K.prefs.ocrc); f.ocr = null; const n = ocrFromCache(); return { n, has: !!f.ocr, cached: keep.length > 20 }; }, fs.readFileSync(path.join(root, 'icons/icon-512.png')).toString('base64'));
+    if (!oc.n || !oc.has) fail('a picture read before is not taken from the kept text: ' + JSON.stringify(oc)); else console.log('PASS a picture read once is not read again (kept text used)');
     // B: new screens, empty data, everything dropped in the importer
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
     await p.route('https://**', r => r.abort()); await p.goto(base + '/next/index.html#/import'); await p.waitForSelector('[data-tour=drop] input[type=file]', { state: 'attached', timeout: 90000 });

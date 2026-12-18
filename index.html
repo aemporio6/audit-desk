@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.31.0';
+const APPV = '3.32.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6013,5 +6013,16 @@ Object.assign(window.AD_API, {
     const k = who + '|' + m; if (!how) { delete K.prefs.agree[k]; changeLog('partner', k, 'agreed', null, 'taken back'); } else { K.prefs.agree[k] = { at: new Date().toISOString(), by: K.prefs.viewAs || 'Owner', how: String(how).slice(0, 40), note: String(note || '').slice(0, 300) }; changeLog('partner', k, null, 'agreed · ' + how, note || ''); }
     save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
 });
+
+// v3.32 — pictures and PDFs are read once: the text a device reads is kept with the file's fingerprint (synced), so the night
+// audit on the server and every other device use it without reading the picture again
+function ocrKey(rec) { return rec.sha256 || rec.id; }
+function ocrCacheGet(rec) { const c = ((K.prefs && K.prefs.ocrc) || {})[ocrKey(rec)]; return c ? c.t : null; }
+function ocrCachePut(rec, text) { if (!text || !rec) return; K.prefs.ocrc = K.prefs.ocrc || {}; const k = ocrKey(rec); if (K.prefs.ocrc[k] && K.prefs.ocrc[k].t === String(text).slice(0, 6000)) return;
+  K.prefs.ocrc[k] = { at: Date.now(), t: String(text).slice(0, 6000), n: String(rec.name || '').slice(0, 80) }; const ks = Object.keys(K.prefs.ocrc);
+  if (ks.length > 500) ks.sort((a, b) => K.prefs.ocrc[a].at - K.prefs.ocrc[b].at).slice(0, ks.length - 500).forEach(x => delete K.prefs.ocrc[x]); save('prefs'); }
+{ const _oa = ocrApply; ocrApply = function (rec, text) { try { ocrCachePut(rec, text); } catch (e) { } return _oa.apply(this, arguments); }; }
+function ocrFromCache() { let n = 0; FILES.forEach(f => { if (f._hist || f.ocr || !(f.type === 'image' || f.type === 'pdf')) return; const t = ocrCacheGet(f); if (t) { ocrApply(f, t); n++; DB.put('files', f.id, f).catch(() => { }); } }); if (n) invalidate(); return n; }
+{ const _oall = ocrAll; ocrAll = async function () { try { ocrFromCache(); } catch (e) { logErr(e, 'ocr cache'); } return _oall.apply(this, arguments); }; }
 </script>
 </body></html>

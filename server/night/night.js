@@ -92,6 +92,7 @@ async function run() {
     archiveOld = async () => 0; driveArchive = async () => ''; syncPush = () => { }; srvMirror = async () => { }; helperCall = async () => null;
     invalidate();
     await driveSync(true);
+    try { if (typeof ocrFromCache === 'function') window.__ocr = ocrFromCache(); } catch (e) { } // pictures / PDFs already read on a device
     // files picked one by one (not in a watched folder), from the tool's list
     let extra = 0, extraErr = 0; const have = new Set(FILES.map(f => f.driveId).filter(Boolean));
     for (const it of (K.prefs.nightFiles || [])) { if (have.has(it.id)) continue;
