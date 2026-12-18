@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.38.0';
+const APPV = '3.38.1';
 const READ_VER = '3.37.18'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -310,7 +310,10 @@ const acctById = id => K.acc.find(a => a.id === id);
 function acctBySeller(s) { if (!s) return null; const n = AD.norm(s); return K.acc.find(a => AD.norm(a.seller) === n || (a.aliases || []).some(x => AD.norm(x) === n)); }
 function guessAcct(text) {
   const t = AD.norm(text); let best = null, bl = 0;
-  K.acc.forEach(a => [a.name, a.seller, ...(a.aliases || [])].filter(Boolean).forEach(x => { const n = AD.norm(x); if (n.length >= 3 && t.includes(n) && n.length > bl) { best = a; bl = n.length; } }));
+  const words = ' ' + String(text).toLowerCase().replace(/[^a-z0-9]+/g, ' ') + ' ';
+  K.acc.forEach(a => [a.name, a.seller, ...(a.aliases || [])].filter(Boolean).forEach(x => { const n = AD.norm(x); if (n.length < 3 || n.length <= bl) return;
+    // a short name (Sana, Atta, Mani…) must be a whole word, not part of another word (Ahsan_All …)
+    const ok = n.length >= 6 ? t.includes(n) : words.includes(' ' + String(x).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' '); if (ok) { best = a; bl = n.length; } }));
   return best;
 }
 const MONTH_WORDS = { jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4, may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8, auh: 8, sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12 };
@@ -6182,6 +6185,10 @@ window.AD_API.restoreLists = async key => { const snap = await DB.get('kv', key)
   (old.acc || []).forEach(a => { add('VA', a.va); add('Platform', a.Platform); }); ((old.reg || {}).VA || []).forEach(v => add('VA', v)); ((old.reg || {}).Company || []).forEach(v => add('Company', v)); ((old.reg || {}).Platform || []).forEach(v => add('Platform', v));
   save('reg'); invalidate(); return JSON.stringify({ ok: true, added: n, va: K.reg.VA || [] }); };
 window.AD_API.oldAccounts = async key => { const snap = await DB.get('kv', key).catch(() => null); if (!snap || !snap.K) return '[]'; return JSON.stringify((snap.K.acc || []).map(a => ({ name: a.name, platform: a.Platform || '', seller: a.seller || '', va: a.va || '', team: a.Team || '', company: a.Company || '', type: a.type || '', vat: a.vat || '' }))); };
+// place again every part of these accounts that was not chosen by hand (after a wrong automatic placement)
+window.AD_API.replaceParts = ids => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); const I = new Set(JSON.parse(ids)); let n = 0;
+  FILES.forEach(f => { const w = f.parts.filter(p => I.has(p.acct) && !p.userSet && p.placedBy !== 'your choice'); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: {}, name: f.name, path: f.path }); n += w.length; DB.put('files', f.id, f).catch(() => { }); });
+  replaceWaiting(); invalidate(); return JSON.stringify({ ok: true, placedAgain: n }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
