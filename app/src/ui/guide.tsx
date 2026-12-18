@@ -1,0 +1,48 @@
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Popover, Button, Typography } from 'antd';
+import { InfoCircleOutlined } from '@ant-design/icons';
+import { getGuide, type Guide } from '../engine/bridge';
+
+// One guide list for the whole tool (the same list the classic tool uses): page, section, button and field help.
+const Ctx = createContext<Guide | null>(null);
+export function GuideProvider({ children }: { children: ReactNode }) {
+  const [g, setG] = useState<Guide | null>(null);
+  useEffect(() => { getGuide().then(setG).catch(() => setG(null)); }, []);
+  return <Ctx.Provider value={g}>{children}</Ctx.Provider>;
+}
+export const useGuide = () => useContext(Ctx);
+
+// extra help for the new screens (added to the same list; a test checks every section here has text)
+export const NEW_HELP: Record<string, [string, string, string]> = {
+  'Today': ['The jobs that need you today, most important first.', 'Press the button on a job; it takes you to the exact place or does it.', 'Red jobs change the profit – do them first.'],
+  'Board': ['Every account and month as a coloured box: green clean, amber to check, red mistakes, grey locked.', 'Click a box to open that month\'s money lines.', 'Only accounts with files are shown unless you switch on “All accounts”.'],
+  'To do': ['One numbered work list of everything to fix or check.', 'Filter by type, account, VA or month; search any word; sort any column.', 'Mistakes (red) change the profit. “Cannot audit” means a file is missing.'],
+  'Files missing': ['Files each account still needs for its months.', 'Copy the message and send it to the VA. Files put in Drive are read by themselves.', 'Months without their files cannot be locked.'],
+  'Close months': ['Months ready to lock, months that must be fixed first, and months already locked.', 'Press Lock (or Lock all clean). The tool runs the checks first and shows them; only months that pass are locked.', 'A locked month can only change through an adjustment with a reason.'],
+  'Money lines': ['Every money line of this account-month with the file, tab and row it came from.', 'Filter by kind, search an order, sort by amount. Totals at the bottom must equal the audit.', 'A red check means the lines do not add up to the audit – tell Claude.'],
+  'Rules': ['The limits and days the tool works by: small-amount rule and month-end calendar.', 'Set them once and press Save rules. The lists are worked out again at once.', 'Mistakes never clear by the rule. Every change is kept in the change log.'],
+  'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
+};
+
+export function HelpDot({ k, size = 15 }: { k: string; size?: number }) {
+  const g = useGuide();
+  const h = NEW_HELP[k] || (g && g.sections[k]) || null;
+  if (!h) return null;
+  const body = (
+    <div style={{ maxWidth: 340 }}>
+      <Typography.Text strong>What it is</Typography.Text><p style={{ margin: '2px 0 8px' }}>{h[0]}</p>
+      {h[1] && <><Typography.Text strong>How to use it</Typography.Text><p style={{ margin: '2px 0 8px' }}>{h[1]}</p></>}
+      {h[2] && <><Typography.Text strong type="warning">Watch out</Typography.Text><p style={{ margin: '2px 0 0' }}>{h[2]}</p></>}
+    </div>
+  );
+  return (
+    <Popover content={body} title={k} trigger={['hover', 'click']} placement="bottomLeft">
+      <Button type="text" size="small" aria-label={'What is ' + k + '?'} icon={<InfoCircleOutlined style={{ fontSize: size, color: '#7a8796' }} />} style={{ marginLeft: 4, width: 26, height: 26 }} />
+    </Popover>
+  );
+}
+
+// "If you do it / if you don't" for a button (shown on hover and in the tour)
+export function doHint(does: string, yes?: string, no?: string) {
+  return [does, yes ? 'If you do it: ' + yes : '', no ? 'If you don\'t: ' + no : ''].filter(Boolean).join('\n');
+}

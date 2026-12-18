@@ -1,0 +1,46 @@
+import { Button, Card, Table, Typography, message, Grid, List, Collapse, Tag } from 'antd';
+import { ArrowRightOutlined, CopyOutlined } from '@ant-design/icons';
+import { useNavigate } from 'react-router-dom';
+import { useData } from '../engine/data';
+import { money, monthName, type Todo } from '../engine/bridge';
+import { Page, StatusTag, copyText, STATUS } from './common';
+import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
+
+const KEYS = ['type', 'acct', 'va', 'month'];
+export default function TodoPage() {
+  const { board } = useData(); const nav = useNavigate(); const f = useFilters(KEYS);
+  const rows = board?.todo ?? []; const phone = Grid.useBreakpoint().md === false;
+  const get: Record<string, (r: Todo) => string> = { type: r => r.type, acct: r => r.acct, va: r => r.va || '(no VA)', month: r => r.month };
+  const shown = match(rows, f.state, get, r => [r.acctName, r.text, r.how, r.va, r.month].join(' '));
+  const names = Object.fromEntries((board?.accounts ?? []).map(a => [a.id, a.name]));
+  const copy = async () => { const t = shown.map((r, i) => `${i + 1}. ${r.acctName} · ${monthName(r.month)} – ${STATUS[r.type].label}: ${r.text}${r.how ? ' → ' + r.how : ''}`).join('\n'); if (await copyText(t)) message.success(`Copied ${shown.length} lines – paste in WhatsApp.`); else message.warning('Copy is blocked here – select the table and copy.'); };
+  return (
+    <Page title="To do" help="To do" sub="Everything to fix or check, numbered. Mistakes first." extra={<Button icon={<CopyOutlined />} onClick={copy} disabled={!shown.length}>Copy this list</Button>}>
+      <Card>
+        <FilterBar screen="todo" f={f} total={rows.length} shown={shown.length} defs={[
+          { key: 'type', label: 'Type', options: optionsOf(rows, get.type, v => STATUS[v]?.label ?? v) },
+          { key: 'acct', label: 'Account', options: optionsOf(rows, get.acct, v => names[v] ?? v), width: 200 },
+          { key: 'va', label: 'VA', options: optionsOf(rows, get.va) },
+          { key: 'month', label: 'Month', options: optionsOf(rows, get.month, monthName) },
+        ]} />
+        {phone ? <div data-tour="table"><List dataSource={shown} pagination={{ pageSize: 20, size: 'small' }} renderItem={r => (
+          <List.Item style={{ display: 'block' }}><div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span><b>{r.n}.</b> <StatusTag s={r.type} /></span>{r.money ? <b>{money(r.money)}</b> : null}</div>
+            <div style={{ fontWeight: 700, marginTop: 6 }}>{r.acctName} · {monthName(r.month)}</div><div style={{ fontWeight: 600 }}>{r.text}</div>{r.how && <Typography.Text type="secondary">{r.how}</Typography.Text>}
+            <div><Button style={{ marginTop: 8 }} block onClick={() => nav(`/audit/${encodeURIComponent(r.acct)}/${r.month}`)} icon={<ArrowRightOutlined />} iconPosition="end">Open</Button></div></List.Item>)} /></div> :
+        <Table data-tour="table" rowKey="n" dataSource={shown} size="middle" pagination={{ pageSize: 25, showSizeChanger: true, pageSizeOptions: [25, 50, 100, 500] }} scroll={{ x: 900 }}
+          columns={[
+            { title: '#', dataIndex: 'n', width: 60, sorter: (a, b) => a.n - b.n },
+            { title: 'Type', dataIndex: 'type', width: 140, render: s => <StatusTag s={s} />, sorter: (a, b) => a.type.localeCompare(b.type) },
+            { title: 'Account · month', key: 'am', width: 230, render: (_, r) => <><Typography.Text strong>{r.acctName}</Typography.Text><br /><Typography.Text type="secondary">{monthName(r.month)}{r.va ? ' · VA ' + r.va : ''}</Typography.Text></>, sorter: (a, b) => (a.acctName + a.month).localeCompare(b.acctName + b.month) },
+            { title: 'What is wrong · how to fix it', key: 'w', render: (_, r) => <><div style={{ fontWeight: 600 }}>{r.text}</div>{r.how && <Typography.Text type="secondary">{r.how}</Typography.Text>}</> },
+            { title: 'Money', dataIndex: 'money', width: 120, align: 'right', render: (v: number) => v ? <span style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{money(v)}</span> : '', sorter: (a, b) => Math.abs(a.money) - Math.abs(b.money) },
+            { title: '', key: 'go', width: 110, render: (_, r) => <Button onClick={() => nav(`/audit/${encodeURIComponent(r.acct)}/${r.month}`)} icon={<ArrowRightOutlined />} iconPosition="end">Open</Button> },
+          ]} />}
+      </Card>
+      {(board?.cleared?.length ?? 0) > 0 && <Collapse style={{ marginTop: 16 }} items={[{ key: 'c', label: <span><b>Cleared by the small-amount rule</b> <Tag>{board!.cleared!.length}</Tag> together {money(board!.cleared!.reduce((s, x) => s + x.money, 0))} – change the limit in Rules</span>,
+        children: <Table size="small" rowKey={(r, i) => r.acct + r.month + i} dataSource={board!.cleared} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 700 }} columns={[
+          { title: 'Account · month', key: 'a', render: (_, r) => <>{r.acctName} · {monthName(r.month)}</> }, { title: 'What', dataIndex: 'text' },
+          { title: 'Money', dataIndex: 'money', align: 'right', render: (v: number) => money(v) }, { title: 'Rule', dataIndex: 'rule' }]} /> }]} />}
+    </Page>
+  );
+}

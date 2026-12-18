@@ -16,6 +16,7 @@ mkdir -p "$W/ocr"
 cp -f index.html privacy.html manifest.webmanifest sw.js "$W/"
 mkdir -p "$W/icons" "$W/lib"; cp -rf icons/. "$W/icons/"; [ -d lib ] && cp -rf lib/. "$W/lib/"
 cp -rf ocr/. "$W/ocr/"
+if [ -d next ]; then rm -rf "$W/next"; mkdir -p "$W/next"; cp -rf next/. "$W/next/"; fi
 if [ -d api ]; then mkdir -p "$W/api"; cp -rf api/. "$W/api/"; fi
 cp -f server/htaccess "$W/.htaccess"
 rm -f "$W/default.php"

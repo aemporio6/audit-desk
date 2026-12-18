@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.20.0';
+const APPV = '3.21.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6694,5 +6694,64 @@ const FIELDX = { mcAmt: 'Amount in pounds, e.g. 25.50. Money in raises the profi
 { const _hf320 = helpFor; helpFor = function (el) { try { if (el && el.dataset && el.dataset.act && HELPX[el.dataset.act]) { const [d, y, n] = HELPX[el.dataset.act]; return d + (y ? '\nIf you do it: ' + y : '') + (n ? '\nIf you don\'t: ' + n : ''); }
   if (el && el.id && FIELDX[el.id]) return FIELDX[el.id]; if (el && el.dataset && el.dataset.crf) return el.dataset.crf === 'type' ? 'Show only one kind: mistakes, to check, or cannot audit.' : 'Show only one account.'; if (el && el.dataset && el.dataset.cracc) return 'Actions for this account: PDF report, partner statement, or the WhatsApp text for the partner.'; } catch (e) { } return _hf320.apply(this, arguments); }; }
 document.head.insertAdjacentHTML('beforeend', '<style>#helppop .hp-t{white-space:pre-line}</style>');
+
+/* v4 — engine API for the new screens (next/): the new screens run this page hidden in a frame and ask it for numbers.
+   Read only: every function returns plain data (JSON text); nothing here changes the data. */
+window.AD_API = {
+  ready: () => typeof K !== 'undefined' && !!K.acc && typeof crData === 'function',
+  version: () => APPV,
+  board: all => { const was = S.showOld; S.showOld = !!all;
+    try {
+      const D = crData(), C = D.C; const acc = a => ({ id: a.id, name: a.name || a.id, platform: a.Platform || a.platform || '', va: a.va || '' });
+      const col = r => r.locked ? 'lock' : r.bad ? 'red' : (r.warn || (r.missing || []).length) ? 'amber' : 'green';
+      const cells = Object.values(C.cell).filter(r => C.months.includes(r.m)).map(r => { const sp = C.sv[r.a.id + '|' + r.m];
+        return { acct: r.a.id, month: r.m, status: col(r), profit: Math.round(sp != null ? sp : (r.A.profit || 0)), bad: r.bad || 0, warn: r.warn || 0, missing: (r.missing || []).map(String), locked: !!r.locked }; });
+      const todo = D.todo.map((x, i) => ({ n: i + 1, type: x.type, acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, text: String(x.t || ''), how: String(x.how || ''), money: Math.round(x.money || 0), va: x.a.va || '' }));
+      const missing = D.mf.map(x => ({ acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, need: (x.need || []).map(String), va: x.a.va || '' }));
+      const km = r => ({ acct: r.a.id, month: r.m });
+      return JSON.stringify({ accounts: C.accts.map(acc), months: C.months, cells, todo, missing, ready: D.ready.map(km), blocked: D.blocked.map(km), locked: D.locked.map(km), totals: C.T, version: APPV, at: new Date().toISOString() });
+    } finally { S.showOld = was; } },
+  ledger: (acct, month) => { const key = acct + '|' + month; const G = ledger(key); if (!G) return 'null';
+    return JSON.stringify({ key, ok: !!G.ok, checks: (G.checks || []).map(c => ({ name: String(c.k || ''), ok: !!c.ok, want: Math.round(c.audit || 0), got: Math.round(c.ledger || 0) })),
+      lines: G.lines.map((l, i) => ({ n: i + 1, t: l.t, amt: Math.round(l.amt || 0), file: l.file || '', tab: l.tab || '', row: l.row == null ? null : +l.row, order: String(l.order || ''), date: String(l.date || ''), what: String(l.what || '') })) }); },
+  guide: () => JSON.stringify({ pages: PAGE_GUIDE, sections: SECTION_HELP, buttons: HELPX, fields: FIELDX, viewNames: VIEW_NAME })
+};
+
+// v4 — a button to the new screens (Today, Board, To do, Files missing, Close months, Money lines); the engine stays this page
+{ const _sh4 = shell; shell = function () { _sh4.apply(this, arguments); try { if (new URLSearchParams(location.search).get('engine')) return; const tr = $('#top .toprow'); if (tr && !$('#newScr')) tr.insertAdjacentHTML('beforeend', `<a class="btn sm pri" id="newScr" href="next/index.html#/" data-help="Opens the new screens: Today, Board, To do, Files missing, Close months and every money line – same numbers, cleaner look, filters everywhere.">New screens</a>`); } catch (e) { logErr(e, 'newscr'); } }; }
+
+/* v3.21 — Stage 3: materiality (small differences clear by a rule, kept in the list with the rule), month-end calendar,
+   lock with pre-lock checks, and write calls for the new screens. Mistakes (red) never clear by themselves. */
+function matCfg() { const M = (K.prefs && K.prefs.mat) || {}; return { on: M.on !== false, line: M.line != null ? +M.line : 200, monthPct: M.monthPct != null ? +M.monthPct : 0.5 }; }
+function calCfg() { const C = (K.prefs && K.prefs.cal) || {}; return { files: +(C.files || 3), review: +(C.review || 7), lock: +(K.prefs && K.prefs.cutoffDay || C.lock || 10) }; }
+{ const _cm321 = controlModel; controlModel = function () { const C = _cm321.apply(this, arguments); C.cleared = [];
+  try { const M = matCfg(); if (!M.on) return C; const used = {}, n = {};
+    C.todo = C.todo.filter(x => { if (x.s !== 'warn' || !x.money || x.money > M.line) return true; const k = x.a.id + '|' + x.m, r = C.cell[k]; if (!r) return true;
+      const cap = Math.abs((r.A && r.A.sums && r.A.sums.gross) || 0) * M.monthPct / 100; if ((used[k] || 0) + x.money > cap) return true;
+      used[k] = (used[k] || 0) + x.money; n[k] = (n[k] || 0) + 1; C.cleared.push(Object.assign({}, x, { rule: `Under ${wsN(M.line)} and the month's small items stay within ${M.monthPct}% of sales` })); return false; });
+    Object.keys(n).forEach(k => { const r = C.cell[k]; C.cell[k] = Object.assign({}, r, { warn: Math.max(0, (r.warn || 0) - n[k]), cleared: n[k] }); C.T.warn = Math.max(0, C.T.warn - n[k]); });
+  } catch (e) { logErr(e, 'materiality'); } return C; }; }
+function dueDate(m, day) { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, Math.min(day, 28)).toISOString().slice(0, 10); }
+function preLock(acct, m) { const A = getAudit(acct, m), out = []; const add = (t, ok) => out.push({ t, ok: !!ok });
+  add('The month is over', m < thisMonth()); add('The audit has its main report', A && A.sums && !A.error);
+  let bad = 0; try { const C = controlModel(), r = C.cell[acct + '|' + m]; bad = r ? r.bad || 0 : 0; } catch (e) { } add('No mistakes left', !bad);
+  let led = null; try { led = ledger(acct + '|' + m); } catch (e) { } add('Every money line adds up to the audit (ledger proof)', led && led.ok);
+  add('Only the Owner locks', (K.prefs.viewAs || 'Owner') === 'Owner'); return out; }
+Object.assign(window.AD_API, {
+  board: (() => { const _b = window.AD_API.board; return all => { const B = JSON.parse(_b(all)); try { const C = controlModel(), cal = calCfg(), today = new Date().toISOString().slice(0, 10);
+    B.cleared = (C.cleared || []).filter(x => C.months.includes(x.m)).map(x => ({ acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, text: String(x.t || '').replace(/<[^>]+>/g, ''), money: Math.round(x.money || 0), rule: x.rule }));
+    B.mat = matCfg(); B.cal = cal; B.today = today;
+    B.missing.forEach(x => { x.due = dueDate(x.month, cal.files); x.lateDays = Math.max(0, Math.round((new Date(today) - new Date(x.due)) / 864e5)); });
+    B.ready.forEach(x => { x.due = dueDate(x.month, cal.lock); x.lateDays = Math.max(0, Math.round((new Date(today) - new Date(x.due)) / 864e5)); });
+  } catch (e) { logErr(e, 'api board'); } return JSON.stringify(B); }; })(),
+  preLock: (acct, m) => JSON.stringify(preLock(acct, m)),
+  lock: async (acct, m, note) => { const P = preLock(acct, m); if (!P.every(c => c.ok)) return JSON.stringify({ ok: false, why: P.filter(c => !c.ok).map(c => c.t) });
+    const sa = S.acct, sm = S.month; S.acct = acct; S.month = m; try { await doLock(note || 'Locked from the new screens'); changeLog('lock', acct + ' ' + m, null, (getAudit(acct, m) || {}).profit, 'approved'); return JSON.stringify({ ok: true }); }
+    catch (e) { logErr(e, 'api lock'); return JSON.stringify({ ok: false, why: [e.message] }); } finally { S.acct = sa; S.month = sm; invalidate(); } },
+  setPrefs: (o) => { const x = JSON.parse(o); if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner changes the rules'] });
+    if (x.mat) K.prefs.mat = { on: !!x.mat.on, line: Math.max(0, Math.round(+x.mat.line || 0)), monthPct: Math.max(0, Math.min(5, +x.mat.monthPct || 0)) };
+    if (x.cal) { K.prefs.cal = { files: Math.max(1, Math.min(28, +x.cal.files || 3)), review: Math.max(1, Math.min(28, +x.cal.review || 7)) }; K.prefs.cutoffDay = Math.max(1, Math.min(28, +x.cal.lock || 10)); }
+    save('prefs'); changeLog('rules', 'materiality / calendar', null, JSON.stringify({ mat: K.prefs.mat, cal: K.prefs.cal, lock: K.prefs.cutoffDay }), 'changed in the new screens'); invalidate(); return JSON.stringify({ ok: true }); },
+});
 </script>
 </body></html>

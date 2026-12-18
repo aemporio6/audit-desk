@@ -1,0 +1,40 @@
+// New screens (next/): open them on the golden data and check they show exactly the classic tool's numbers, with no errors.
+const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const http = require('http');
+const root = path.join(__dirname, '..'), dir = path.join(__dirname, 'golden/data');
+const T = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
+const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; if (u.endsWith('/')) u += 'index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('content-type', T[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } });
+const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
+srv.listen(0, async () => { const port = srv.address().port, base = `http://127.0.0.1:${port}`; const b = await chromium.launch();
+  try {
+    if (!fs.existsSync(path.join(root, 'next/index.html'))) throw new Error('next/ is not built (cd app && npm run build)');
+    const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+    await p.route('https://**', r => r.abort()); await p.goto(base + '/'); await p.waitForTimeout(1000);
+    const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
+    const classic = await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); return JSON.parse(AD_API.board(false)); }, files);
+    await p.goto(base + '/next/index.html#/'); await p.waitForSelector('[data-tour=kpis]', { timeout: 90000 });
+    const kp = await p.locator('[data-tour=kpis]').innerText(); const want = (classic.totals.profit < 0 ? '-' : '') + '£' + (Math.abs(classic.totals.profit) / 100).toFixed(2);
+    if (!kp.includes(want)) fail(`Today profit ${want} not shown: ${kp.slice(0, 200)}`);
+    if (!kp.includes(String(classic.totals.bad))) fail('mistakes count not shown');
+    for (const [route, sel] of [['board', '[data-tour=grid]'], ['todo', '[data-tour=table]'], ['missing', 'table'], ['close', '[data-tour=ready]']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector(sel, { timeout: 60000 }); }
+    await p.goto(base + '/next/index.html#/todo'); await p.waitForSelector('[data-tour=table] tbody tr.ant-table-row'); const rows = await p.locator('[data-tour=table] tbody tr.ant-table-row').count(); if (rows !== classic.todo.length) fail(`To do rows ${rows} ≠ ${classic.todo.length}`);
+    // ledger: lines add up and match the audit
+    const c0 = classic.cells[0]; await p.goto(base + `/next/index.html#/audit/${encodeURIComponent(c0.acct)}/${c0.month}`); await p.waitForSelector('text=Every pound is explained', { timeout: 60000 }).catch(() => fail('ledger proof not green'));
+    // filter keeps in the address and narrows the list
+    await p.goto(base + '/next/index.html#/todo?type=bad'); await p.waitForSelector('[data-tour=table] tbody tr.ant-table-row'); const nb = await p.locator('[data-tour=table] tbody tr.ant-table-row').count(); if (nb !== classic.todo.filter(x => x.type === 'bad').length) fail('type filter from the address does not work');
+    // rules page shows and saves (materiality off → the cleared items come back to To do)
+    await p.goto(base + '/next/index.html#/rules'); await p.waitForSelector('text=Small amounts clear by themselves');
+    const before = JSON.parse(await p.evaluate(() => document.querySelector('iframe').contentWindow.AD_API.board(false)));
+    if (!before.mat || before.mat.line !== 200) fail('default small-amount limit is not £2');
+    const off = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; A.setPrefs(JSON.stringify({ mat: { on: false, line: 200, monthPct: 0.5 } })); const b = JSON.parse(A.board(false)); A.setPrefs(JSON.stringify({ mat: { on: true, line: 200, monthPct: 0.5 } })); return b; });
+    if (off.todo.length !== before.todo.length + (before.cleared || []).length) fail(`rule off should bring back ${before.cleared.length} items`);
+    if (before.todo.some(x => x.type === 'bad' && (before.cleared || []).some(c => c.text === x.text))) fail('a mistake was cleared by the rule');
+    // close months: pre-lock checks say why a month with a mistake cannot be locked
+    const pl = await p.evaluate(c => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.preLock(c.acct, c.month)), c0);
+    if (!Array.isArray(pl) || pl.length < 4) fail('pre-lock checks missing'); if (c0.bad && pl.find(x => /mistakes/.test(x.t)).ok) fail('pre-lock let a month with mistakes pass');
+    // phone: no sideways scroll on Today
+    const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
+    const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);
+    if (errs.length) fail('errors: ' + errs.slice(0, 3).join(' | '));
+    if (!process.exitCode) console.log(`new screens OK: profit ${want}, ${classic.todo.length} to-do rows, ledger proof green, filters, phone width`);
+  } catch (e) { fail(e.message); } finally { await b.close(); srv.close(); }
+});

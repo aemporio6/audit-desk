@@ -1,0 +1,57 @@
+import { StrictMode, Suspense, lazy, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { HashRouter, Routes, Route } from 'react-router-dom';
+import { Refine } from '@refinedev/core';
+import routerProvider from '@refinedev/react-router-v6';
+import { App as AntApp, ConfigProvider, theme as antTheme } from 'antd';
+import enGB from 'antd/locale/en_GB';
+import { theme } from './ui/theme';
+import { Shell, useKeys } from './ui/Shell';
+import { GuideProvider } from './ui/guide';
+import { DataProvider } from './engine/data';
+import { Skeleton } from 'antd';
+const Today = lazy(() => import('./pages/Today'));
+const Board = lazy(() => import('./pages/Board'));
+const TodoPage = lazy(() => import('./pages/Todo'));
+const MissingPage = lazy(() => import('./pages/Missing'));
+const Close = lazy(() => import('./pages/Close'));
+const LedgerPage = lazy(() => import('./pages/Ledger'));
+const Rules = lazy(() => import('./pages/Rules'));
+
+function Routed() {
+  useKeys();
+  return (
+    <Shell>
+      <Suspense fallback={<Skeleton active paragraph={{ rows: 6 }} />}><Routes>
+        <Route path="/" element={<Today />} />
+        <Route path="/board" element={<Board />} />
+        <Route path="/todo" element={<TodoPage />} />
+        <Route path="/missing" element={<MissingPage />} />
+        <Route path="/close" element={<Close />} />
+        <Route path="/rules" element={<Rules />} />
+        <Route path="/audit/:acct/:month" element={<LedgerPage />} />
+        <Route path="*" element={<Today />} />
+      </Routes></Suspense>
+    </Shell>
+  );
+}
+
+function Root() {
+  const [dark, setDark] = useState(() => { try { return localStorage.getItem('ad4-theme') === 'dark'; } catch { return false; } });
+  useEffect(() => { const f = (e: Event) => setDark(!!(e as CustomEvent).detail); window.addEventListener('ad4-theme', f); return () => window.removeEventListener('ad4-theme', f); }, []);
+  const t = theme(dark);
+  return (
+    <ConfigProvider locale={enGB} theme={{ ...t, algorithm: dark ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm }}>
+      <AntApp>
+        <HashRouter>
+          <Refine routerProvider={routerProvider} options={{ disableTelemetry: true, syncWithLocation: true }}
+            resources={[{ name: 'today', list: '/' }, { name: 'board', list: '/board' }, { name: 'todo', list: '/todo' }, { name: 'missing', list: '/missing' }, { name: 'close', list: '/close' }]}>
+            <GuideProvider><DataProvider><Routed /></DataProvider></GuideProvider>
+          </Refine>
+        </HashRouter>
+      </AntApp>
+    </ConfigProvider>
+  );
+}
+
+createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);

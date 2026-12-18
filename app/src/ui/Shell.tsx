@@ -1,0 +1,107 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, type TourProps } from 'antd';
+import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, SettingOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useLocation, useNavigate, Link } from 'react-router-dom';
+import { useData } from '../engine/data';
+import { classicUrl } from '../engine/bridge';
+
+const { Header, Sider, Content } = Layout;
+const ZOOMS = [0.85, 0.9, 1, 1.1, 1.2, 1.3, 1.45];
+const store = { get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+// tour steps per screen: what is where, and what to do (shown with a spotlight, one step at a time)
+const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
+  '/': [
+    { sel: '[data-tour="kpis"]', title: 'The numbers that matter', text: 'Profit of the months shown, mistakes, things to check and files missing. Click a number to open its list.' },
+    { sel: '[data-tour="next"]', title: 'Do this now', text: 'The most important jobs, in order. Press the button on a job – it takes you to the exact place.' },
+    { sel: '[data-tour="nav"]', title: 'Where everything is', text: 'Board, To do, Files missing and Close months. The arrows on top take you back and forward.' },
+    { sel: '[data-tour="zoom"]', title: 'Bigger or smaller', text: 'Make everything bigger or smaller. The tool remembers it on this device.' },
+  ],
+  '/board': [
+    { sel: '[data-tour="legend"]', title: 'Colours', text: 'Green clean · amber to check · red mistakes · grey locked. The same colours everywhere.' },
+    { sel: '[data-tour="grid"]', title: 'Accounts × months', text: 'Click any box to see every money line of that month, with its file and row.' },
+  ],
+  '/todo': [
+    { sel: '[data-tour="filters"]', title: 'Filter the list', text: 'Pick a type, account, VA or month, or type any word. The chips show what is filtered; × clears one.' },
+    { sel: '[data-tour="table"]', title: 'The work list', text: 'Each row says what is wrong and how to fix it. Click Open to go to that month.' },
+  ],
+  '/missing': [{ sel: '[data-tour="copyall"]', title: 'Ask for the files', text: 'Copies one WhatsApp message for all missing files. Files put in Drive are read by themselves.' }],
+  '/close': [{ sel: '[data-tour="ready"]', title: 'Ready to lock', text: 'These months have no mistakes. Lock them so their numbers cannot change silently.' }],
+};
+
+export function Shell({ children }: { children: ReactNode }) {
+  const nav = useNavigate(); const loc = useLocation(); const { board, reload, loading } = useData();
+  const screens = Grid.useBreakpoint(); const phone = screens.md === false;
+  const [zoom, setZoom] = useState(() => Number(store.get('ad4-zoom', '1')) || 1);
+  const [dark, setDark] = useState(() => store.get('ad4-theme', '') === 'dark');
+  const [tour, setTour] = useState(false); const [drawer, setDrawer] = useState(false);
+  useEffect(() => { (document.documentElement.style as CSSStyleDeclaration & { zoom: string }).zoom = String(zoom); store.set('ad4-zoom', String(zoom)); }, [zoom]);
+  useEffect(() => { store.set('ad4-theme', dark ? 'dark' : 'light'); window.dispatchEvent(new CustomEvent('ad4-theme', { detail: dark })); }, [dark]);
+  const zi = ZOOMS.indexOf(zoom) < 0 ? 2 : ZOOMS.indexOf(zoom);
+
+  const t = board?.totals; const todoN = board?.todo.length ?? 0; const missN = board?.missing.length ?? 0;
+  const items = [
+    { key: '/', icon: <HomeOutlined />, label: 'Today' },
+    { key: '/board', icon: <AppstoreOutlined />, label: 'Board' },
+    { key: '/todo', icon: <UnorderedListOutlined />, label: <span>To do {todoN ? <Badge count={todoN} overflowCount={999} style={{ background: board && board.totals.bad ? '#b4271f' : '#b26a00', marginLeft: 6 }} /> : null}</span> },
+    { key: '/missing', icon: <FileSearchOutlined />, label: <span>Files missing {missN ? <Badge count={missN} style={{ background: '#56657a', marginLeft: 6 }} /> : null}</span> },
+    { key: '/close', icon: <LockOutlined />, label: 'Close months' },
+    { key: '/rules', icon: <SettingOutlined />, label: 'Rules' },
+    { type: 'divider' as const },
+    { key: 'classic', icon: <AppstoreAddOutlined />, label: 'Classic screens' },
+  ];
+  const sel = '/' + (loc.pathname.split('/')[1] || '');
+  const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
+  const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
+
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/audit': 'Money lines' };
+  const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
+  if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
+
+  const steps: TourProps['steps'] = useMemo(() => (TOURS[sel] || []).filter(s => typeof document !== 'undefined').map(s => ({ title: s.title, description: s.text, target: () => document.querySelector(s.sel) as HTMLElement })), [sel, tour]);
+
+  const brand = <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px 10px' }}><img src="../icons/icon-192.png" alt="" width={30} height={30} style={{ borderRadius: 7 }} /><Typography.Text strong style={{ fontSize: 19 }}>Audit Desk</Typography.Text></div>;
+
+  return (
+    <Layout style={{ minHeight: '100vh' }}>
+      {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>{brand}{menu}
+        <div style={{ position: 'absolute', bottom: 14, left: 20, right: 12, color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
+      <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title="Audit Desk">{menu}</Drawer>
+      <Layout>
+        <Header style={{ paddingInline: phone ? 10 : undefined, position: 'sticky', top: 0, zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee') }}>
+          {phone && <Button aria-label="Menu" icon={<MenuOutlined />} onClick={() => setDrawer(true)} />}
+          <Space.Compact>
+            <Tooltip title="Back (Alt+←)"><Button aria-label="Back" icon={<ArrowLeftOutlined />} onClick={() => nav(-1)} /></Tooltip>
+            <Tooltip title="Forward (Alt+→)"><Button aria-label="Forward" icon={<ArrowRightOutlined />} onClick={() => nav(1)} /></Tooltip>
+          </Space.Compact>
+          {!phone && <Breadcrumb items={crumbs} style={{ marginInlineStart: 12, fontSize: 15 }} />}
+          <div style={{ flex: 1 }} />
+          {phone ? <Dropdown trigger={['click']} menu={{ items: [
+              { key: 'zin', icon: <ZoomInOutlined />, label: 'Bigger', disabled: zi === ZOOMS.length - 1 },
+              { key: 'zout', icon: <ZoomOutOutlined />, label: 'Smaller', disabled: zi === 0 },
+              { key: 'z1', label: `Normal size (now ${Math.round(zoom * 100)}%)` },
+              { key: 'ref', icon: <ReloadOutlined />, label: 'Fresh numbers' },
+              { key: 'dark', icon: dark ? <SunOutlined /> : <MoonOutlined />, label: dark ? 'Light screen' : 'Dark screen' }],
+              onClick: e => { if (e.key === 'zin') setZoom(ZOOMS[zi + 1]); if (e.key === 'zout') setZoom(ZOOMS[zi - 1]); if (e.key === 'z1') setZoom(1); if (e.key === 'ref') reload(); if (e.key === 'dark') setDark(!dark); } }}>
+              <Button data-tour="zoom" aria-label="Size, refresh and screen" icon={<MoreOutlined />} /></Dropdown> : <>
+          <Space.Compact data-tour="zoom">
+            <Tooltip title="Smaller"><Button aria-label="Smaller" icon={<ZoomOutOutlined />} disabled={zi === 0} onClick={() => setZoom(ZOOMS[zi - 1])} /></Tooltip>
+            <Tooltip title="Back to normal size"><Button onClick={() => setZoom(1)} style={{ minWidth: 64 }}>{Math.round(zoom * 100)}%</Button></Tooltip>
+            <Tooltip title="Bigger"><Button aria-label="Bigger" icon={<ZoomInOutlined />} disabled={zi === ZOOMS.length - 1} onClick={() => setZoom(ZOOMS[zi + 1])} /></Tooltip>
+          </Space.Compact>
+          <Tooltip title="Fresh numbers now"><Button aria-label="Refresh" icon={<ReloadOutlined spin={loading} />} onClick={reload} /></Tooltip>
+          <Tooltip title={dark ? 'Light screen' : 'Dark screen'}><Button aria-label="Light or dark" icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={() => setDark(!dark)} /></Tooltip></>}
+          {(TOURS[sel] || []).length > 0 && <Tooltip title="The tool shows you this screen step by step"><Button type="primary" icon={<PlayCircleOutlined />} onClick={() => setTour(true)}>{phone ? '' : 'Show me'}</Button></Tooltip>}
+        </Header>
+        <Content style={{ padding: phone ? 14 : 28, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
+          {t && t.bad > 0 && sel !== '/todo' && <div role="status" style={{ marginBottom: 16 }} />}
+          {children}
+        </Content>
+      </Layout>
+      <Tour open={tour} onClose={() => setTour(false)} steps={steps} indicatorsRender={(c, total) => <span style={{ fontWeight: 600 }}>{c + 1} / {total}</span>} />
+    </Layout>
+  );
+}
+
+// Alt+← / Alt+→ like big programs
+export function useKeys() { const nav = useNavigate(); useEffect(() => { const f = (e: KeyboardEvent) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); nav(-1); } if (e.altKey && e.key === 'ArrowRight') { e.preventDefault(); nav(1); } }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [nav]); }

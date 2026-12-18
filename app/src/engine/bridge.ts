@@ -1,0 +1,58 @@
+// Engine bridge: the new screens use the classic tool's own, tested engine (readers, audit, ledger, checks).
+// It runs in a hidden frame of ../index.html on the same address, so it shares the same saved data and Google sign-in.
+// Numbers are therefore exactly the classic tool's numbers (to the penny). The engine moves to its own package step by step,
+// and every moved part is compared with this one on all account-months before it is used.
+
+export type Pence = number;
+export interface Account { id: string; name: string; platform: string; va: string }
+export interface Cell { acct: string; month: string; status: 'lock' | 'red' | 'amber' | 'green'; profit: Pence; bad: number; warn: number; missing: string[]; locked: boolean }
+export interface Todo { n: number; type: 'cannot' | 'bad' | 'warn'; acct: string; acctName: string; month: string; text: string; how: string; money: Pence; va: string }
+export interface Missing { acct: string; acctName: string; month: string; need: string[]; va: string; due?: string; lateDays?: number }
+export interface Cleared { acct: string; acctName: string; month: string; text: string; money: Pence; rule: string }
+export interface Mat { on: boolean; line: Pence; monthPct: number }
+export interface Cal { files: number; review: number; lock: number }
+export interface Check { t: string; ok: boolean }
+export interface Board { accounts: Account[]; months: string[]; cells: Cell[]; todo: Todo[]; missing: Missing[]; ready: { acct: string; month: string; due?: string; lateDays?: number }[]; cleared?: Cleared[]; mat?: Mat; cal?: Cal; today?: string; blocked: { acct: string; month: string }[]; locked: { acct: string; month: string }[]; totals: { profit: Pence; bad: number; warn: number; missing: number; cells: number; locked: number; open: number }; version: string; at: string }
+export interface LedgerLine { n: number; t: string; amt: Pence; file: string; tab: string; row: number | null; order: string; date: string; what: string }
+export interface Ledger { key: string; lines: LedgerLine[]; ok: boolean; checks: { name: string; ok: boolean; want?: Pence; got?: Pence }[] }
+export interface Guide { pages: Record<string, { what: string; steps: string[] } | null>; sections: Record<string, string[]>; buttons: Record<string, string[]>; fields: Record<string, string>; viewNames: Record<string, string> }
+
+interface Api { ready: () => boolean; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string }
+type W = Window & { AD_API?: Api };
+let frame: HTMLIFrameElement | null = null;
+let readyP: Promise<Api> | null = null;
+
+export function engine(): Promise<Api> {
+  if (readyP) return readyP;
+  readyP = new Promise((resolve, reject) => {
+    frame = document.createElement('iframe');
+    frame.title = 'Audit engine';
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    frame.style.cssText = 'position:fixed;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden';
+    frame.src = '../index.html?engine=1#v=home';
+    let tries = 0;
+    const check = () => {
+      try { const w = frame!.contentWindow as W; if (w && w.AD_API && w.AD_API.ready()) return resolve(w.AD_API); } catch { /* still loading */ }
+      if (++tries > 900) { readyP = null; return reject(new Error('The audit engine did not start in 90 seconds. Open the classic screens once, then press Refresh.')); }
+      setTimeout(check, 100);
+    };
+    frame.onload = () => setTimeout(check, 50);
+    document.body.appendChild(frame);
+  });
+  return readyP;
+}
+
+const parse = <T,>(s: string): T => JSON.parse(s) as T;
+export const getBoard = async (all = false) => parse<Board>((await engine()).board(all));
+export const getLedger = async (acct: string, month: string) => parse<Ledger | null>((await engine()).ledger(acct, month));
+export const getGuide = async () => parse<Guide>((await engine()).guide());
+export const preLock = async (a: string, m: string) => parse<Check[]>((await engine()).preLock(a, m));
+export const lockMonth = async (a: string, m: string, note: string) => parse<{ ok: boolean; why?: string[] }>(await (await engine()).lock(a, m, note));
+export const setRules = async (o: { mat?: Mat; cal?: Cal }) => parse<{ ok: boolean; why?: string[] }>((await engine()).setPrefs(JSON.stringify(o)));
+
+// opens a screen of the classic tool (for jobs not yet moved to the new screens)
+export const classicUrl = (hash: string) => '../index.html#' + hash;
+
+export const money = (p: Pence) => (p < 0 ? '-' : '') + '£' + (Math.abs(p || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const monthName = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 15).toLocaleString('en-GB', { month: 'short', year: 'numeric' }); };
