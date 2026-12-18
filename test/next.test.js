@@ -64,6 +64,9 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     // every screen has its ⓘ help next to the title, and the Show me tour where it has one
     for (const r of ['', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules', 'settings', 'partners']) { await p.goto(base + '/next/index.html#/' + r); await p.waitForSelector('h1', { timeout: 30000 }); await p.waitForTimeout(300);
       if (!(await p.locator('h1 button[aria-label^="What is"]').count())) fail(`screen /${r} has no ⓘ help on its title`); }
+    // second open: the last numbers show at once (before the engine is ready), marked as updating
+    { const p2 = await p.context().newPage(); await p2.route('https://**', r => r.abort()); const t = Date.now(); await p2.goto(base + '/next/index.html#/'); await p2.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); const ms = Date.now() - t; const kp2 = await p2.locator('[data-tour=kpis]').innerText(); await p2.close();
+      if (!kp2.includes(want)) fail('cached first numbers differ'); console.log('second open: numbers after ' + ms + ' ms'); }
     // speed: from opening to the first numbers
     { const t0 = Date.now(); const pg = await (await b.newContext()).newPage(); await pg.route('https://**', r => r.abort()); await pg.goto(base + '/next/index.html#/'); await pg.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); console.log('first numbers after ' + (Date.now() - t0) + ' ms (no data, local)'); }
     // phone: no sideways scroll on Today

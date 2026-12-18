@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, type TourProps, type MenuProps } from 'antd';
+import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, Tag, type TourProps, type MenuProps } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
@@ -48,7 +48,7 @@ function nextJob(b: NonNullable<ReturnType<typeof useData>['board']>): { step: n
   return { step: 5, t: 'All done for these months – share the report', to: '/group', btn: 'Group report' };
 }
 export function Shell({ children }: { children: ReactNode }) {
-  const nav = useNavigate(); const loc = useLocation(); const { board, reload, loading } = useData();
+  const nav = useNavigate(); const loc = useLocation(); const { board, reload, loading, stale } = useData();
   const screens = Grid.useBreakpoint(); const phone = screens.md === false;
   const [zoom, setZoom] = useState(() => Number(store.get('ad4-zoom', '1')) || 1);
   const [dark, setDark] = useState(() => store.get('ad4-theme', '') === 'dark');
@@ -112,6 +112,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Tooltip title="Forward (Alt+→)"><Button aria-label="Forward" icon={<ArrowRightOutlined />} onClick={() => nav(1)} /></Tooltip>
           </Space.Compact>
           {!phone && <Breadcrumb items={crumbs} style={{ marginInlineStart: 12, fontSize: 15 }} />}
+          {stale && board && <Tooltip title="These are the numbers from your last visit. Fresh numbers replace them in a few seconds."><Tag color="processing" style={{ marginInlineStart: 8 }}>Updating… (numbers of {board.at.slice(11, 16)})</Tag></Tooltip>}
           <div style={{ flex: 1 }} />
           {phone ? <Dropdown trigger={['click']} menu={{ items: [
               { key: 'zin', icon: <ZoomInOutlined />, label: 'Bigger', disabled: zi === ZOOMS.length - 1 },
