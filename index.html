@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.34.0';
+const APPV = '3.35.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6081,5 +6081,27 @@ Object.assign(window.AD_API, {
     invalidate(); return JSON.stringify({ ok: true, msg: String((typeof DRV !== 'undefined' && DRV.msg) || '').replace(/<[^>]+>/g, ''), count: r.count || 0 }); },
   roots: () => JSON.stringify(roots().map(r => ({ id: r.id, name: r.title || r.name, ro: !!r.ro, skip: r.skip || '', count: r.count || 0, lastRead: r.lastRead || '', bad: !!r.bad }))),
 });
+
+// v3.35 — start again from the original folder: the old data is set aside (kept whole on this device and as a server version,
+// can be brought back), the accounts and teams are made again from the original folder's names, and only that folder is read.
+window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner can do this'] });
+  const defs = JSON.parse(defsJ), root = JSON.parse(rootJ), ts = new Date().toISOString(); const keepKeys = KEYS.filter(k => !['log', 'errors'].includes(k));
+  // 1. set the old data aside, whole
+  const snap = {}; keepKeys.forEach(k => snap[k] = K[k]); await DB.put('kv', 'aside_' + ts, { at: ts, K: JSON.parse(JSON.stringify(snap)), files: FILES.map(f => f.id) });
+  for (const f of FILES.slice()) { await DB.put('archive', f.id, Object.assign({}, f, { asideAt: ts })).catch(() => { }); await DB.del('files', f.id).catch(() => { }); }
+  try { if (typeof srvMirror === 'function') await srvMirror('old data set aside before starting from MASTER EBAY'); } catch (e) { }
+  // 2. accounts and teams from the original folder (seller id kept when the old account had the same BAY code)
+  const old = K.acc || []; const byCode = c => old.find(a => (a.aliases || []).concat([a.name || '']).some(x => String(x).toUpperCase().startsWith(c.toUpperCase())));
+  K.acc = defs.map(d => { const o = byCode(d.code); return { id: 'b' + d.code.toLowerCase().replace(/[^a-z0-9]/g, ''), name: d.shop, seller: d.seller || (o && o.seller) || '', aliases: [...new Set([d.code, d.shop, d.client, ...(d.folders || []), ...((o && o.seller) ? [o.seller] : [])].filter(Boolean))],
+    Team: d.team, Company: d.client || '', Platform: 'eBay', Site: ['UK (£)'], type: (o && o.type) || 'Dropship', va: d.va || '', vat: (o && o.vat) || 'Not VAT registered', cf: {}, code: d.code }; });
+  K.reg.Team = [...new Set(defs.map(d => d.team))];
+  // 3. a clean start for everything that belonged to the old data
+  ['iss', 'locks', 'shots', 'history', 'skips'].forEach(k => { K[k] = Array.isArray(K[k]) ? [] : {}; }); K.adj = []; K.stockIn = []; K.expenses = [];
+  ['cases', 'seen', 'agree', 'mcost', 'mcostNo', 'sepShops', 'nightFiles', 'driveLast'].forEach(k => delete K.prefs[k]);
+  K.prefs.driveRoots = [Object.assign({ ro: true, fromLink: true, added: ts }, root)]; FILES.length = 0;
+  if (typeof DRV !== 'undefined') { DRV.seen = {}; await DB.put('kv', 'driveSeen', {}).catch(() => { }); }
+  await save(...keepKeys); changeLog('start', 'MASTER EBAY', 'old data set aside at ' + ts, defs.length + ' accounts from the folder', 'owner asked: start from the original folder'); invalidate();
+  return JSON.stringify({ ok: true, aside: 'aside_' + ts, accounts: K.acc.length }); };
+window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 </script>
 </body></html>
