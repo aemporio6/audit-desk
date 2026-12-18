@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.33.0';
+const APPV = '3.33.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6050,9 +6050,24 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .ib:hover,.ib:focus-visible{color:var(--accent);background:var(--accent-soft)}.ib svg{display:block}
 .gline .gfix svg,.gline .gok svg{vertical-align:-3px;margin-right:4px}
 .nav span[aria-hidden] svg{vertical-align:-3px}
-#wm{display:none!important} /* no big logo behind the page: business software keeps the work area plain */
+#wm{display:none!important}
+button.help{all:unset;cursor:pointer;display:inline-flex!important;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;color:#7a8796;margin-left:4px;vertical-align:-3px}button.help:hover,button.help:focus-visible{color:var(--accent);background:var(--accent-soft)}button.help svg{display:block} /* no big logo behind the page: business software keeps the work area plain */
 </style>`);
 { const _gl = guideLine; guideLine = function (view) { return String(_gl.apply(this, arguments)).replace('aria-label="About this page" title="About this page">i</button>', 'aria-label="About this page" title="About this page">' + SVGI.info + '</button>').replace(/⚑ /g, SVGI.warn + ' ').replace(/✓ /g, SVGI.ok + ' '); }; }
 { const _asi = addSectionIcons; addSectionIcons = function (root) { _asi.apply(this, arguments); (root || document).querySelectorAll('.ib').forEach(b => { if (b.textContent === 'i') b.innerHTML = SVGI.info; }); }; }
+
+// v3.33.1 — no emoji or text symbols as icons anywhere: they are swapped for the same line icons when a screen is drawn
+{ const L = (d, w = 16) => `<svg viewBox="0 0 24 24" width="${w}" height="${w}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px">${d}</svg>`;
+  const MAP = { '📄': L('<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/>'), '📁': SVGI.files.replace('width="18" height="18"', 'width="16" height="16" style="vertical-align:-3px"'),
+    '🖼': L('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>'), '📊': L('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'),
+    '⏳': L('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'), '🔒': L('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'),
+    '⚑': SVGI.warn.replace('width="18" height="18"', 'width="16" height="16" style="vertical-align:-3px"'), '⟳': L('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>', 15), '⟲': L('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>', 15),
+    '⌂': SVGI.home, '▦': SVGI.shop, '▤': SVGI.stock, '⧉': L('<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'), '⏸': L('<circle cx="12" cy="12" r="9"/><path d="M10 9v6M14 9v6"/>'),
+    '♥': L('<path d="M22 12h-4l-3 8L9 4l-3 8H2"/>'), '☰': L('<path d="M4 6h16M4 12h16M4 18h16"/>'), '◫': SVGI.dash, '⚙': SVGI.setup };
+  const RX = new RegExp('[' + Object.keys(MAP).join('') + ']', 'u');
+  const swap = root => { if (!root) return; const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement && !n.parentElement.closest('input,textarea,script,style,select,option,svg,[contenteditable]') && RX.test(n.nodeValue) ? 1 : 3 }); const L2 = []; while (tw.nextNode()) L2.push(tw.currentNode);
+    L2.forEach(n => { const span = document.createElement('span'); span.innerHTML = esc(n.nodeValue).replace(new RegExp('[' + Object.keys(MAP).join('') + ']', 'gu'), ch => MAP[ch] || ch); n.replaceWith(...span.childNodes); }); };
+  const run = () => { ['view', 'layer', 'top', 'rail', 'mob'].forEach(id => swap(document.getElementById(id))); document.querySelectorAll('button.help').forEach(b => { if (b.textContent === '?') b.innerHTML = SVGI.info; }); };
+  let t = null; new MutationObserver(() => { clearTimeout(t); t = setTimeout(run, 30); }).observe(document.body, { childList: true, subtree: true, characterData: true }); setTimeout(run, 100); }
 </script>
 </body></html>
