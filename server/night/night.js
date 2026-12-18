@@ -54,7 +54,7 @@ async function run() {
 
   // the tool's page, with the Excel reader put inside (no network for scripts)
   let html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  html = html.replace(/<script src="lib\/xlsx\.full\.min\.js"><\/script>/, () => '<script>' + fs.readFileSync(path.join(ROOT, 'lib', 'xlsx.full.min.js'), 'utf8') + '</script>');
+  html = html.replace(/<script src="lib\/([\w.\-]+\.js)"><\/script>/g, (m, f) => '<script>' + fs.readFileSync(path.join(ROOT, 'lib', f), 'utf8') + '</script>'); // every lib/ file is put inline (xlsx reader, engine)
   const errors = [], vc = new VirtualConsole(); vc.on('jsdomError', e => { if (!/Not implemented|Could not parse CSS/.test(String(e && e.message))) errors.push(String(e && e.message).slice(0, 300)); });
   const nodeFetch = globalThis.fetch;
   const dom = new JSDOM(html, { url: 'https://audit.moreorderz.com/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,

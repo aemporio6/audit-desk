@@ -4,6 +4,7 @@
 set -u; cd "$(dirname "$0")/.."; export NODE_PATH="${NODE_PATH:-$(npm root -g)}"; F=0
 step() { echo "== $1"; shift; if "$@"; then echo "   ok"; else echo "   FAILED"; F=1; fi; }
 step "script syntax" node -e "const s=require('fs').readFileSync('index.html','utf8');let b=0;[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].forEach(x=>{try{new Function(x[1])}catch(e){console.log(e.message);b=1}});process.exit(b)"
+step "engine on its own (lib/engine.js)" node test/engine.test.js
 step "golden data is current" bash -c 'python3 test/golden/gen.py >/dev/null && git diff --quiet -- test/golden/expected.json'
 step "screens and readers" node test/review.test.js
 step "phone app files" node -e "require('vm').createScript(require('fs').readFileSync('sw.js','utf8'));const m=JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8'));if(!m.icons.every(i=>require('fs').existsSync(i.src)))throw 1"
