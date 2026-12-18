@@ -14,13 +14,15 @@ export interface Cal { files: number; review: number; lock: number }
 export interface Check { t: string; ok: boolean }
 export interface Case { id: string; key?: string; acct: string; month: string; title: string; money?: Pence; decision?: string; status?: 'open' | 'closed'; owner?: string; created: string; by: string; updated?: string; notes: { at: string; by: string; t: string }[] }
 export interface BankRow { acct: string; acctName: string; va: string; month: string; kind: string; hasStatement: boolean; payouts: { id: string; date: string; amount: Pence; found: { date: string; amount: Pence; src: string; desc: string } | null }[]; card: { tried: number; hit: number; ambiguous: number; fxDiff: Pence; refunds: Pence; nRefunds: number } | null }
+export interface AccountFull { id: string; name: string; seller: string; platform: string; va: string; team: string; company: string; type: string; vat: string; months: number; last: string; profit: Pence }
+export interface AccountsData { lists: { Team: string[]; Company: string[]; type: string[]; vat: string[]; va: string[] }; accounts: AccountFull[] }
 export interface Checklist { steps: { k: string; t: string; ok: boolean; how: string }[]; pct: number }
 export interface Board { accounts: Account[]; months: string[]; cells: Cell[]; todo: Todo[]; missing: Missing[]; ready: { acct: string; month: string; due?: string; lateDays?: number }[]; cleared?: Cleared[]; cases?: Case[]; mat?: Mat; cal?: Cal; today?: string; blocked: { acct: string; month: string }[]; locked: { acct: string; month: string }[]; totals: { profit: Pence; bad: number; warn: number; missing: number; cells: number; locked: number; open: number }; version: string; at: string }
 export interface LedgerLine { n: number; t: string; amt: Pence; file: string; tab: string; row: number | null; order: string; date: string; what: string }
 export interface Ledger { key: string; lines: LedgerLine[]; ok: boolean; checks: { name: string; ok: boolean; want?: Pence; got?: Pence }[] }
 export interface Guide { pages: Record<string, { what: string; steps: string[] } | null>; sections: Record<string, string[]>; buttons: Record<string, string[]>; fields: Record<string, string>; viewNames: Record<string, string> }
 
-interface Api { ready: () => boolean; stamp?: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string; checklist?: (a: string, m: string) => string; bank?: (all: boolean) => string; saveCase?: (o: string) => string }
+interface Api { ready: () => boolean; stamp?: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string; checklist?: (a: string, m: string) => string; bank?: (all: boolean) => string; accounts?: () => string; setAccount?: (id: string, o: string) => string; saveCase?: (o: string) => string }
 declare const __BUILD__: string;
 type W = Window & { AD_API?: Api };
 let frame: HTMLIFrameElement | null = null;
@@ -57,6 +59,8 @@ export const lockMonth = async (a: string, m: string, note: string) => parse<{ o
 export const getChecklist = async (a: string, m: string) => { const e = await engine(); return e.checklist ? parse<Checklist>(e.checklist(a, m)) : null; };
 export const saveCase = async (c: Partial<Case> & { note?: string }) => { const e = await engine(); if (!e.saveCase) throw new Error('Update the classic tool first'); return parse<Case>(e.saveCase(JSON.stringify(c))); };
 export const getBank = async (all = false) => { const e = await engine(); return e.bank ? parse<BankRow[]>(e.bank(all)) : []; };
+export const getAccounts = async () => { const e = await engine(); return e.accounts ? parse<AccountsData>(e.accounts()) : null; };
+export const setAccount = async (id: string, o: Partial<AccountFull>) => { const e = await engine(); if (!e.setAccount) throw new Error('Update the classic tool first'); return parse<{ ok: boolean; why?: string[] }>(e.setAccount(id, JSON.stringify(o))); };
 export const setRules = async (o: { mat?: Mat; cal?: Cal }) => parse<{ ok: boolean; why?: string[] }>((await engine()).setPrefs(JSON.stringify(o)));
 
 // opens a screen of the classic tool (for jobs not yet moved to the new screens)

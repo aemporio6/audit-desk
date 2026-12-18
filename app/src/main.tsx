@@ -19,6 +19,7 @@ const LedgerPage = lazy(() => import('./pages/Ledger'));
 const Rules = lazy(() => import('./pages/Rules'));
 const Cases = lazy(() => import('./pages/Cases'));
 const Bank = lazy(() => import('./pages/Bank'));
+const Accounts = lazy(() => import('./pages/Accounts'));
 
 function Routed() {
   useKeys();
@@ -33,6 +34,7 @@ function Routed() {
         <Route path="/rules" element={<Rules />} />
         <Route path="/cases" element={<Cases />} />
         <Route path="/bank" element={<Bank />} />
+        <Route path="/accounts" element={<Accounts />} />
         <Route path="/audit/:acct/:month" element={<LedgerPage />} />
         <Route path="*" element={<Today />} />
       </Routes></Suspense>

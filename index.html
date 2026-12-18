@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.22.1';
+const APPV = '3.23.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6795,5 +6795,17 @@ window.AD_API.bank = all => { const was = S.showOld; S.showOld = !!all; try { co
         : (() => { try { const G = ledger(r.a.id + '|' + r.m); return G ? G.lines.filter(l => l.t === 'payout').map((l, i) => ({ id: 'p' + i, date: l.date || '', amount: Math.abs(Math.round(l.amt || 0)), found: null })) : []; } catch (e) { return []; } })(),
       card: am ? { tried: am.tried, hit: am.hit, ambiguous: am.ambiguous, fxDiff: Math.round(am.fxDiff || 0), refunds: Math.round(am.refundsInMonth || 0), nRefunds: am.nRefundsInMonth || 0 } : null }); });
   return JSON.stringify(out); } finally { S.showOld = was; } };
+
+// v3.23 — Accounts for the new screens: list with VA, team, company, type, VAT; change them (owner only, every change logged)
+Object.assign(window.AD_API, {
+  accounts: () => { let L = []; try { L = allAudits(); } catch (e) { } const byA = {}; L.forEach(x => { const o = byA[x.a.id] = byA[x.a.id] || { months: 0, last: '', profit: 0 }; o.months++; if (x.m > o.last) { o.last = x.m; o.profit = Math.round((x.A && x.A.profit) || 0); } });
+    return JSON.stringify({ lists: { Team: K.reg.Team || [], Company: (K.reg.Company || []), type: ['Dropship', 'Own stock', 'Mixed'], vat: ['Not VAT registered', 'VAT registered', 'Flat rate scheme'], va: [...new Set(K.acc.map(a => a.va).filter(Boolean))].sort() },
+      accounts: K.acc.map(a => Object.assign({ id: a.id, name: a.name || a.id, seller: a.seller || '', platform: a.Platform || a.platform || '', va: a.va || '', team: a.Team || '', company: a.Company || '', type: a.type || '', vat: a.vat || '' }, byA[a.id] || { months: 0, last: '', profit: 0 })) }); },
+  setAccount: (id, o) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner changes accounts'] });
+    const a = acctById(id); if (!a) return JSON.stringify({ ok: false, why: ['Account not found'] }); const x = JSON.parse(o), map = { va: 'va', team: 'Team', company: 'Company', type: 'type', vat: 'vat' };
+    Object.entries(map).forEach(([k, f]) => { if (x[k] === undefined) return; const v = String(x[k] || '').trim().slice(0, 80); if ((a[f] || '') === v) return; changeLog('account', a.name + ' · ' + k, a[f] || '', v, 'changed in the new screens'); a[f] = v;
+      if (f === 'Team' && v && K.reg.Team && !K.reg.Team.includes(v)) { K.reg.Team.push(v); save('reg'); } });
+    save('acc'); invalidate(); return JSON.stringify({ ok: true }); },
+});
 </script>
 </body></html>

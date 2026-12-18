@@ -43,6 +43,11 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     // bank match screen
     await p.goto(base + '/next/index.html#/bank'); await p.waitForSelector('text=Payouts found in the bank', { timeout: 30000 });
     const bk = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.bank(false))); if (!Array.isArray(bk) || !bk.length) fail('bank match has no rows');
+    // accounts: set a VA (one VA, many shops) and see it everywhere
+    const ac = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const r = JSON.parse(A.setAccount(c.acct, JSON.stringify({ va: 'Test VA' }))); const L = JSON.parse(A.accounts()); const B = JSON.parse(A.board(false)); A.setAccount(c.acct, JSON.stringify({ va: '' }));
+      return { ok: r.ok, va: L.accounts.find(a => a.id === c.acct).va, inBoard: B.accounts.find(a => a.id === c.acct).va }; }, c0);
+    if (!ac.ok || ac.va !== 'Test VA' || ac.inBoard !== 'Test VA') fail('setting the VA did not reach the lists: ' + JSON.stringify(ac));
+    await p.goto(base + '/next/index.html#/accounts'); await p.waitForSelector('.ant-table-row', { timeout: 30000 });
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, type TourProps } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, ShopOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { classicUrl } from '../engine/bridge';
@@ -27,6 +27,7 @@ const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
   ],
   '/missing': [{ sel: '[data-tour="copyall"]', title: 'Ask for the files', text: 'Copies one WhatsApp message for all missing files. Files put in Drive are read by themselves.' }],
   '/close': [{ sel: '[data-tour="ready"]', title: 'Ready to lock', text: 'These months have no mistakes. Press Lock: the tool checks first and shows what passed.' }],
+  '/accounts': [{ sel: '[data-tour="filters"]', title: 'Accounts', text: 'Filter “VA: (no VA)” to see shops without a VA. Pick the VA right in the table, or tick several rows and press Set VA.' }],
   '/bank': [{ sel: '[data-tour="filters"]', title: 'Find a month', text: 'Filter by match state, account or VA. Open a row (+) to see each payout and the bank line it matched.' }],
   '/cases': [{ sel: '[data-tour="filters"]', title: 'Cases', text: 'Open cases first. Open a case to add a note or close it with a decision.' }],
   '/rules': [{ sel: '.ant-card', title: 'Rules', text: 'Set the small-amount limit and the month-end days once, then press Save rules.' }],
@@ -47,6 +48,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const items = [
     { key: '/', icon: <HomeOutlined />, label: 'Today' },
     { key: '/board', icon: <AppstoreOutlined />, label: 'Board' },
+    { key: '/accounts', icon: <ShopOutlined />, label: 'Accounts' },
     { key: '/todo', icon: <UnorderedListOutlined />, label: <span>To do {todoN ? <Badge count={todoN} overflowCount={999} style={{ background: board && board.totals.bad ? '#b4271f' : '#b26a00', marginLeft: 6 }} /> : null}</span> },
     { key: '/missing', icon: <FileSearchOutlined />, label: <span>Files missing {missN ? <Badge count={missN} style={{ background: '#56657a', marginLeft: 6 }} /> : null}</span> },
     { key: '/bank', icon: <BankOutlined />, label: 'Bank match' },
@@ -60,7 +62,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
   const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
 
-  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/audit': 'Money lines' };
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/audit': 'Money lines' };
   const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
   if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
 
