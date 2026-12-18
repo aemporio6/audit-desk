@@ -53,6 +53,11 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     const gr = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return [JSON.parse(A.group('')), JSON.parse(A.checks())]; });
     if (!gr[0].T || gr[0].T.profit !== classic.cells.filter(c => c.month === gr[0].month).reduce((s, c) => s + c.profit, 0)) fail('group total profit differs from the board'); if (!Array.isArray(gr[1])) fail('checks missing');
     for (const [route, txt] of [['trends', 'Profit per month'], ['scores', 'Work on first']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector('text=' + txt, { timeout: 30000 }).catch(() => fail(route + ' screen did not show')); }
+    // fix it for me: use a suggestion, the audit changes; take it back, the audit is as before
+    await p.goto(base + '/next/index.html#/fixes'); await p.waitForSelector('text=Fix it for me', { timeout: 30000 });
+    const fx = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; const F = JSON.parse(A.fixes()); if (!F.list.length) return { n: 0 }; const x = F.list[0]; const tot = () => JSON.parse(A.board(true)).cells.reduce((s, c) => s + c.profit, 0); const p0 = tot();
+      A.fixUse(x.order, x.cost, x.ae, x.why); const p1 = tot(); A.fixUndo(x.order); const p2 = tot(); return { n: F.list.length, p0, p1, p2 }; });
+    if (fx.n && (fx.p1 === fx.p0 || fx.p2 !== fx.p0)) fail('fix it for me does not change / take back the audit: ' + JSON.stringify(fx));
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);

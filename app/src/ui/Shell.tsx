@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, type TourProps, type MenuProps } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { classicUrl } from '../engine/bridge';
@@ -53,6 +53,7 @@ export function Shell({ children }: { children: ReactNode }) {
     { key: '/', icon: <HomeOutlined />, label: 'Today' },
     g('Work', [
       { key: '/import', icon: <CloudUploadOutlined />, label: 'Import' },
+      { key: '/fixes', icon: <ThunderboltOutlined />, label: 'Fix it for me' },
       { key: '/todo', icon: <UnorderedListOutlined />, label: <span>To do {todoN ? <Badge count={todoN} overflowCount={999} style={{ background: board && board.totals.bad ? '#b4271f' : '#b26a00', marginLeft: 6 }} /> : null}</span> },
       { key: '/missing', icon: <FileSearchOutlined />, label: <span>Files missing {missN ? <Badge count={missN} style={{ background: '#56657a', marginLeft: 6 }} /> : null}</span> },
       { key: '/cases', icon: <FolderOpenOutlined />, label: <span>Cases {casesN ? <Badge count={casesN} style={{ background: '#b26a00', marginLeft: 6 }} /> : null}</span> },
@@ -77,7 +78,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
   const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
 
-  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines' };
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/fixes': 'Fix it for me', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines' };
   const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
   if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
 
@@ -88,7 +89,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <Layout style={{ minHeight: '100vh' }}>
       {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>{brand}{menu}
-        <div style={{ position: 'absolute', bottom: 14, left: 20, right: 12, color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
+        <div style={{ padding: '18px 20px 14px', color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
       <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title="Audit Desk">{menu}</Drawer>
       <Layout>
         <Header style={{ paddingInline: phone ? 10 : undefined, position: 'sticky', top: 0, zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee') }}>

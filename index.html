@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.25.0';
+const APPV = '3.26.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6857,6 +6857,17 @@ Object.assign(window.AD_API, {
     return JSON.stringify({ months: G.months, month: G.month, companies: (G.companies || []).map(c => ({ name: c.name, rows: c.rows.map(row), t: tot(c.t) })), T: G.T ? tot(G.T) : null, n: (G.rows || []).length }); },
   checks: () => { let F = []; try { F = fraudChecks(); } catch (e) { logErr(e, 'api checks'); }
     return JSON.stringify(F.map((f, i) => ({ n: i + 1, s: f.s, t: f.t, id: String(f.id || ''), why: String(f.why || ''), money: Math.round(f.money || 0), list: (f.list || []).map(x => typeof x === 'string' ? x : [x.acct, x.month, x.order].filter(Boolean).join(' · ')) }))); },
+});
+
+// v3.26 — "Fix it for me": the tool's suggested cost for every order without one, used with one tap (Undo any time)
+Object.assign(window.AD_API, {
+  fixes: () => { const accts = [...new Set(allAudits().filter(x => x.A && x.A.kind === 'ebay').map(x => x.a.id))].map(acctById).filter(Boolean);
+    const L = accts.flatMap(a => { try { return costSuggest(a).map(x => ({ acct: a.id, acctName: a.name, va: a.va || '', month: x.o._m || '', order: x.o.order, date: x.o.date || '', title: String(x.o.title || '').slice(0, 90), sale: Math.round(x.o.gross || 0), kind: x.kind, ae: x.ae || '', cost: Math.round(x.cost || 0), sure: x.sure, why: x.why })); } catch (e) { logErr(e, 'api fixes'); return []; } });
+    const mine = Object.entries(K.prefs.mcost || {}).map(([o, v]) => ({ order: o, cost: v.cost, ae: v.ae || '', why: v.why || '', by: v.by || '', at: v.at || '' }));
+    return JSON.stringify({ list: L, mine }); },
+  fixUse: (order, cost, ae, why) => { K.prefs.mcost = K.prefs.mcost || {}; K.prefs.mcost[order] = { cost: Math.round(+cost), ae: ae || '', why: why || '', by: K.prefs.viewAs || K.prefs.owner || '', at: new Date().toISOString() }; changeLog('cost', order, null, Math.round(+cost), why || 'fix it for me'); save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
+  fixNo: (order, ae) => { K.prefs.mcostNo = K.prefs.mcostNo || {}; K.prefs.mcostNo[order + '|' + (ae || 'same')] = 1; save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
+  fixUndo: order => { const old = (K.prefs.mcost || {})[order]; if (!old) return JSON.stringify({ ok: false }); delete K.prefs.mcost[order]; changeLog('cost', order, old.cost, null, 'taken back'); save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
 });
 </script>
 </body></html>

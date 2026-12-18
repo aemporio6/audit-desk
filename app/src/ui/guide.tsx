@@ -29,6 +29,7 @@ export const NEW_HELP: Record<string, [string, string, string]> = {
   'Group report': ['All companies and accounts of one month on one page, with company and group totals.', 'Pick the month. Click an account line to see its money lines. Read the checks across all accounts at the bottom.', 'Accounts without an audit for that month are not in the totals.'],
   'Trends': ['Profit month by month for all accounts and the ones you pick.', 'Pick up to 5 accounts to compare. An arrow ↓ marks a month where profit fell by more than 30%.', 'A month without an audit shows –; it is not a zero.'],
   'VA scores': ['One score out of 100 per VA, from mistakes, late files, things to check and open cases.', 'Start with the lowest score; “Work on first” says what pulls it down.', 'Shops without a VA are scored together under (no VA) – give them a VA in Accounts.'],
+  'Fix it for me': ['Orders without a cost, each with the most likely answer and how sure the tool is.', 'Press Use it (or Use all 90%+ sure). The audit is worked out again at once. Undo or Take back any time.', 'A red suggested cost is higher than the sale – look before you use it.'],
   'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
 };
 
