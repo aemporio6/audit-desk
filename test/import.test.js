@@ -61,6 +61,9 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
       const out = { t: t.ok, r: r.ok, dupe: dupe.ok, has: K.acc.some(a => a.name === 'Brit Choice' && a.Platform === 'OnBuy'), team: K.acc.find(a => a.id === 'bbay903').Team, inReg: K.reg.Team.includes('Team New') && (K.reg.VA || []).includes('Ali'), lists: JSON.parse(AD_API.accounts()).lists.va.includes('Ali') };
       K.acc = keep; K.reg = JSON.parse(reg); delete K.prefs.fixedAcc; delete K.prefs.fixedDefs; try { localStorage.removeItem('ad-fixed'); } catch (e) { } return out; });
     if (!ad.t || !ad.r || ad.dupe || !ad.has || ad.team !== 'Team New' || !ad.inReg || !ad.lists) fail('adding accounts / teams: ' + JSON.stringify(ad)); else console.log('PASS the owner adds accounts, teams and VAs; changes to folder accounts are kept');
+    // a stock list whose Total is quantity × price: the cost per unit is the price, not the total
+    const lq = await pa.evaluate(() => { const csv = 'SKU,Qty,Price,Total\nK140-INFLATOR,12,22.13,265.56\nK110-BRUSH,15,12.55,188.25\nK139-INFLATOR-S,10,16.13,161.30\n'; const p = AD.ingest('LIQ-Stock.csv', new TextEncoder().encode(csv).buffer).parts[0]; return { kind: p.kind, c: p.rows && p.rows.map(r => r.cost).join() }; });
+    if (lq.kind !== 'stock_cost' || lq.c !== '2213,1255,1613') fail('stock list total vs price: ' + JSON.stringify(lq)); else console.log('PASS a stock list with Qty × Price = Total uses the price per unit');
     // an OnBuy sheet stays a marketplace sheet
     const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
     if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');
