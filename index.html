@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.38.8';
+const APPV = '3.38.9';
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -4104,6 +4104,13 @@ function anomalies(a) {
   // 2. one AliExpress order used as the cost of two eBay orders
   const byAe = {}; sold.forEach(o => String(o.ae || '').split(/\s*\+\s*/).filter(x => x.length >= 15 || !/^\d+$/.test(x)).filter(x => x.length >= 8).forEach(id => (byAe[id] = byAe[id] || []).push(o)));
   Object.entries(byAe).filter(([, v]) => v.length > 1).forEach(([id, v]) => put(v[0]._m, 'bad', `AliExpress order ${id} is used as the cost of ${v.length} eBay orders (${v.map(o => o.order).join(', ')}). One purchase can only be one order's cost.`, v.slice(1).reduce((x, o) => x + (o.cost || 0), 0), 'dupAE'));
+  // 2b. a cost that is far too low for the sale (for example £0.01 typed by mistake)
+  L.forEach(({ m }) => { const low = sold.filter(o => o._m === m && o.cost != null && !refd.has(o.order) && o.gross >= 300 && (o.cost <= 5 || o.cost < o.gross * 0.04)); if (low.length) put(m, 'warn', `${low.length} order${low.length > 1 ? 's have' : ' has'} a cost that looks far too low for the sale: ${low.slice(0, 6).map(o => `${o.order} (sold ${N(o.gross)}, cost ${N(o.cost)})`).join(', ')}${low.length > 6 ? ' …' : ''}. Check the cost in the VA sheet.`, 0, 'lowCost'); });
+  // 2c. the VA sheet asks money for orders that eBay never sold (order numbers in this month's range, but in no eBay report)
+  try { const C = costsFor(a.id); const all = new Set(allO.map(o => o.order)); const mid = o => +String(o).split('-')[1];
+    L.forEach(({ m }) => { const ms = sold.filter(o => o._m === m).map(o => mid(o.order)).filter(x => x > 0).sort((x, y) => x - y); if (ms.length < 20) return; const lo = ms[Math.floor(ms.length * 0.02)], hi = ms[Math.floor(ms.length * 0.98)];
+      const ghost = [...C.byOrder.values()].filter(r => r.cost > 0 && !all.has(r.order) && mid(r.order) >= lo && mid(r.order) <= hi);
+      if (ghost.length) put(m, 'bad', `${ghost.length} order${ghost.length > 1 ? 's' : ''} in the VA sheet ${ghost.length > 1 ? 'are' : 'is'} not in any eBay report, but ${ghost.length > 1 ? 'have' : 'has'} a cost: ${ghost.slice(0, 6).map(r => `${r.order} (${N(r.cost)})`).join(', ')}${ghost.length > 6 ? ' …' : ''}. Was this order really sold? Ask the VA.`, ghost.reduce((t, r) => t + r.cost, 0), 'ghostOrder'); }); } catch (e) { }
   // 3. eBay fee much higher than normal on an order
   const rate = o => o.gross > 0 && o.fees ? o.fees / o.gross : null; const rs = sold.map(rate).filter(x => x != null).sort((x, y) => x - y); const med = rs.length ? rs[Math.floor(rs.length / 2)] : 0;
   if (rs.length >= 10) L.forEach(({ m }) => { const hi = sold.filter(o => o._m === m && rate(o) != null && rate(o) > med + 0.06 && o.gross >= 1000); if (hi.length) put(m, 'warn', `${hi.length} order${hi.length > 1 ? 's' : ''} paid much more eBay fee than usual (normal ${(med * 100).toFixed(1)}% of the sale): ${hi.slice(0, 5).map(o => `${o.order} ${(rate(o) * 100).toFixed(1)}%`).join(', ')}. Look for international or below-standard fees, or a wrong category.`, hi.reduce((x, o) => x + o.fees - Math.round(o.gross * med), 0), 'fee'); });
