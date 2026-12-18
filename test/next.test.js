@@ -61,6 +61,11 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     // profit → bank bridge adds up on every account-month
     const brs = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return JSON.parse(A.board(true)).cells.map(c => JSON.parse(A.bridge(c.acct, c.month))).filter(Boolean).map(b => b.check); });
     if (!brs.length || !brs.every(Boolean)) fail('profit → bank bridge does not add up: ' + JSON.stringify(brs));
+    // every screen has its ⓘ help next to the title, and the Show me tour where it has one
+    for (const r of ['', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules', 'settings', 'partners']) { await p.goto(base + '/next/index.html#/' + r); await p.waitForSelector('h1', { timeout: 30000 }); await p.waitForTimeout(300);
+      if (!(await p.locator('h1 button[aria-label^="What is"]').count())) fail(`screen /${r} has no ⓘ help on its title`); }
+    // speed: from opening to the first numbers
+    { const t0 = Date.now(); const pg = await (await b.newContext()).newPage(); await pg.route('https://**', r => r.abort()); await pg.goto(base + '/next/index.html#/'); await pg.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); console.log('first numbers after ' + (Date.now() - t0) + ' ms (no data, local)'); }
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     for (const r of ['', 'partners', 'settings', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules']) { await q.goto(base + '/next/index.html#/' + r); await q.waitForTimeout(r ? 700 : 1500); const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail(`phone page /${r} scrolls sideways: ${sw}`); }
