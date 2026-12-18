@@ -40,6 +40,9 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     if (cs.age !== 0 || !cs.since) fail('age of a new item should be 0 with a first-seen date'); if (!cs.caseOn || cs.notes !== 1) fail('case not linked to its To do line');
     if (cs.steps !== 7 || cs.pct <= 0 || cs.pct >= 100) fail('close checklist wrong: ' + JSON.stringify(cs)); if (cs.closed !== 'closed') fail('case did not close');
     await p.goto(base + '/next/index.html#/cases'); await p.waitForSelector('text=Checked with the VA', { timeout: 30000 }).catch(() => {}); await p.waitForSelector('.ant-table-row', { timeout: 30000 });
+    // bank match screen
+    await p.goto(base + '/next/index.html#/bank'); await p.waitForSelector('text=Payouts found in the bank', { timeout: 30000 });
+    const bk = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.bank(false))); if (!Array.isArray(bk) || !bk.length) fail('bank match has no rows');
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);

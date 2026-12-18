@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.22.0';
+const APPV = '3.22.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6786,5 +6786,14 @@ Object.assign(window.AD_API, {
     ['key', 'acct', 'month', 'title', 'money', 'decision', 'status', 'owner'].forEach(f => { if (c[f] !== undefined) x[f] = c[f]; });
     if (c.note) x.notes.push({ at: now, by: who, t: String(c.note).slice(0, 2000) }); x.updated = now; save('prefs'); changeLog('case', (x.acct || '') + ' ' + (x.month || ''), null, x.title + ' → ' + (x.status || 'open') + (x.decision ? ' (' + x.decision + ')' : ''), 'case file'); invalidate(); return JSON.stringify(x); },
 });
+
+// v3.22.1 — Stage 1: bank / Wise match for the new screens: every payout found (or not) in the statements, and VA costs found on the card
+window.AD_API.bank = all => { const was = S.showOld; S.showOld = !!all; try { const C = controlModel(); const out = [];
+  Object.values(C.cell).filter(r => C.months.includes(r.m)).forEach(r => { const A = r.A || {}; const pm = A.payMatch, am = A.aeMatch;
+    out.push({ acct: r.a.id, acctName: r.a.name || r.a.id, va: r.a.va || '', month: r.m, kind: A.kind || '', hasStatement: !!(pm || am),
+      payouts: pm ? pm.list.map(x => ({ id: String(x.id || ''), date: x.date || '', amount: Math.round(x.amount || 0), found: x.found ? { date: x.found.date || '', amount: Math.round(x.found.amount || 0), src: x.found.src || '', desc: String(x.found.desc || '').slice(0, 120) } : null }))
+        : (() => { try { const G = ledger(r.a.id + '|' + r.m); return G ? G.lines.filter(l => l.t === 'payout').map((l, i) => ({ id: 'p' + i, date: l.date || '', amount: Math.abs(Math.round(l.amt || 0)), found: null })) : []; } catch (e) { return []; } })(),
+      card: am ? { tried: am.tried, hit: am.hit, ambiguous: am.ambiguous, fxDiff: Math.round(am.fxDiff || 0), refunds: Math.round(am.refundsInMonth || 0), nRefunds: am.nRefundsInMonth || 0 } : null }); });
+  return JSON.stringify(out); } finally { S.showOld = was; } };
 </script>
 </body></html>
