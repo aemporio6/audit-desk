@@ -16,10 +16,10 @@ const FIELD_LIST: Partial<Record<Field, ListName>> = { va: 'VA', team: 'Team', c
 function PickOrAdd({ value, options, placeholder, list, onPick, onAdded, width = '100%', size }: { value?: string; options: string[]; placeholder: string; list?: ListName; onPick: (v: string) => void; onAdded?: () => void; width?: number | string; size?: 'large' }) {
   const [nv, setNv] = useState('');
   const add = async () => { const v = nv.trim(); if (!v) return; if (list) { const r = await addListItem(list, v); if (!r.ok) { message.error((r.why || []).join(' ')); return; } } setNv(''); onPick(v); onAdded?.(); message.success(`Added: ${v}`); };
-  return <Select value={value || undefined} placeholder={placeholder} style={{ width }} size={size} showSearch allowClear optionFilterProp="label" onChange={v => onPick(v || '')}
+  return <Select value={value || undefined} placeholder={placeholder} style={{ width }} size={size} showSearch allowClear optionFilterProp="label" onChange={v => onPick(v || '')} popupMatchSelectWidth={false} dropdownStyle={{ minWidth: 320 }}
     options={options.map(o => ({ value: o, label: o }))}
     dropdownRender={menu => <>{menu}<Divider style={{ margin: '6px 0' }} /><Space style={{ padding: '0 8px 6px', width: '100%' }}>
-      <Input placeholder={`New ${placeholder.toLowerCase()}`} value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') add(); }} style={{ width: 190 }} aria-label={`New ${placeholder}`} />
+      <Input placeholder={`New ${placeholder.toLowerCase()}`} value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') add(); }} style={{ width: 200 }} aria-label={`New ${placeholder}`} />
       <Button type="primary" icon={<PlusOutlined />} onClick={add} disabled={!nv.trim()}>Add</Button></Space></>} />;
 }
 
