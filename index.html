@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.39.0";
+const APPV = "3.39.1";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -4109,6 +4109,8 @@ function anomalies(a) {
   const N = v => (v < 0 ? '-' : '') + '£' + (Math.abs(v) / 100).toFixed(2), M0 = m => MLL(m).split(' ')[0];
   const allO = L.flatMap(x => (x.A.orders || []).map(o => Object.assign({ _m: x.m }, o))), sold = allO.filter(o => o.qty > 0 && o.date);
   const refd = new Set(allO.filter(o => (o.refund || 0) < 0).map(o => o.order));
+  // 0. no cost at all for a month: the account's own VA sheet is not in the tool (seen live: profit shown far too high)
+  L.forEach(({ m, A }) => { const sold = (A.costKnown || 0) + (A.nCostMissing || 0); if (sold >= 10 && !(A.costKnown > 0)) put(m, 'bad', `No order of this month has a cost (${sold} sold orders), so the profit is far too high. The VA sheet of this account is not in the tool: add the link to its VA sheet in Import.`, 0, 'noVaSheet'); });
   // 1. goods cost more than the sale
   L.forEach(({ m }) => { const loss = sold.filter(o => o._m === m && o.cost != null && !refd.has(o.order) && o.cost > o.gross); if (loss.length) put(m, 'warn', `${loss.length} order${loss.length > 1 ? 's' : ''} cost more on AliExpress than the buyer paid: ${loss.slice(0, 6).map(o => `${o.order} (sold ${N(o.gross)}, cost ${N(o.cost)})`).join(', ')}${loss.length > 6 ? ' …' : ''}. Check the price or the matched AliExpress order.`, loss.reduce((x, o) => x + o.cost - o.gross, 0), 'loss'); });
   // 2. one AliExpress order used as the cost of two eBay orders
@@ -5853,7 +5855,7 @@ window.AD_API = {
       const D = crData(), C = D.C; const acc = a => ({ id: a.id, name: a.name || a.id, platform: a.Platform || a.platform || '', va: a.va || '' });
       const col = r => r.locked ? 'lock' : r.bad ? 'red' : (r.warn || (r.missing || []).length) ? 'amber' : 'green';
       const cells = Object.values(C.cell).filter(r => C.months.includes(r.m)).map(r => { const sp = C.sv[r.a.id + '|' + r.m];
-        return { acct: r.a.id, month: r.m, status: col(r), profit: Math.round(sp != null ? sp : (r.A.profit || 0)), bad: r.bad || 0, warn: r.warn || 0, missing: (r.missing || []).map(String), locked: !!r.locked }; });
+        return { acct: r.a.id, month: r.m, status: col(r), profit: Math.round(sp != null ? sp : (r.A.profit || 0)), bad: r.bad || 0, warn: r.warn || 0, missing: (r.missing || []).map(String), locked: !!r.locked, noCost: r.A.nCostMissing || 0, sold: (r.A.costKnown || 0) + (r.A.nCostMissing || 0) }; });
       const todo = D.todo.map((x, i) => ({ n: i + 1, type: x.type, acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, text: String(x.t || ''), how: String(x.how || ''), money: Math.round(x.money || 0), va: x.a.va || '' }));
       const missing = D.mf.map(x => ({ acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, need: (x.need || []).map(String), va: x.a.va || '' }));
       const km = r => ({ acct: r.a.id, month: r.m });

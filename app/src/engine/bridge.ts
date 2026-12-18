@@ -5,7 +5,7 @@
 
 export type Pence = number;
 export interface Account { id: string; name: string; platform: string; va: string }
-export interface Cell { acct: string; month: string; status: 'lock' | 'red' | 'amber' | 'green'; profit: Pence; bad: number; warn: number; missing: string[]; locked: boolean }
+export interface Cell { acct: string; month: string; status: 'lock' | 'red' | 'amber' | 'green'; profit: Pence; bad: number; warn: number; missing: string[]; locked: boolean; noCost?: number; sold?: number }
 export interface Todo { key?: string; since?: string; age?: number; caseId?: string; n: number; type: 'cannot' | 'bad' | 'warn'; acct: string; acctName: string; month: string; text: string; how: string; money: Pence; va: string }
 export interface Missing { acct: string; acctName: string; month: string; need: string[]; va: string; due?: string; lateDays?: number }
 export interface Cleared { acct: string; acctName: string; month: string; text: string; money: Pence; rule: string }

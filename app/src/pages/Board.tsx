@@ -21,6 +21,7 @@ export default function Board() {
     <Page title="Board" help="Board" sub="Every account and month. Click a box to open its money lines."
       extra={<Space><Switch checked={all} onChange={setAll} aria-label="All accounts" /><span>Older months and empty accounts</span></Space>}>
       <Card>
+        {(() => { const open = board.cells.filter(c => c.noCost); if (!open.length) return null; const n = open.reduce((t, c) => t + (c.noCost || 0), 0), p = open.reduce((t, c) => t + c.profit, 0); return <div role="status" style={{ background: '#fde8e6', color: '#7a1a14', borderRadius: 8, padding: '10px 14px', marginBottom: 12, fontSize: 15 }}><b>{open.length} account-month{open.length > 1 ? 's are' : ' is'} not final:</b> {n} sold orders have no cost yet, so {money(p)} of profit is shown too high until their costs come in. Boxes marked “Not final” show where.</div>; })()}
         <Space wrap data-tour="legend" style={{ marginBottom: 12 }}>{['green', 'amber', 'red', 'lock'].map(s => <StatusTag key={s} s={s} />)}<Typography.Text type="secondary">{base.length - withData.length > 0 && !all ? `${board.accounts.length - withData.length} accounts without files hidden` : ''}</Typography.Text></Space>
         <FilterBar screen="board" f={f} total={base.length} shown={rows.length} defs={[
           { key: 'status', label: 'Worst status', options: optionsOf(base, get.status, v => ({ green: 'Clean', amber: 'To check', red: 'Mistakes', lock: 'Locked', none: 'No files' } as Record<string, string>)[v] ?? v) },
@@ -31,10 +32,11 @@ export default function Board() {
           columns={[
             { title: 'Account', key: 'a', fixed: 'left', width: 220, sorter: (x, y) => x.name.localeCompare(y.name), render: (_, a) => <><Typography.Text strong style={{ fontSize: 16 }}>{a.name}</Typography.Text><br /><Typography.Text type="secondary">{a.platform}{a.va ? ' · VA ' + a.va : ' · no VA'}</Typography.Text></> },
             ...board.months.map(m => ({ title: monthName(m), key: m, width: 170, render: (_: unknown, a: Account) => { const c = cell.get(a.id + '|' + m); if (!c) return <span style={{ color: '#a9b4c0' }}>–</span>;
-              const tip = [c.bad ? `${c.bad} mistake${c.bad > 1 ? 's' : ''}` : '', c.warn ? `${c.warn} to check` : '', c.missing.length ? 'Missing: ' + c.missing.join(', ') : ''].filter(Boolean).join(' · ') || 'Nothing to do';
+              const tip = [c.bad ? `${c.bad} mistake${c.bad > 1 ? 's' : ''}` : '', c.warn ? `${c.warn} to check` : '', c.missing.length ? 'Missing: ' + c.missing.join(', ') : '', c.noCost ? `Profit not final: ${c.noCost} of ${c.sold} sold orders have no cost yet` : ''].filter(Boolean).join(' · ') || 'Nothing to do';
               return <Tooltip title={tip}><button onClick={() => nav(`/audit/${encodeURIComponent(a.id)}/${m}`)} aria-label={`${a.name} ${monthName(m)}: ${tip}`} style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%', boxSizing: 'border-box', background: BG[c.status], color: FG[c.status], borderRadius: 8, padding: '8px 10px', border: '1px solid ' + FG[c.status] + '33' }}>
                 <div style={{ fontWeight: 700, fontSize: 14 }}>{({ green: 'Clean', amber: 'To check', red: 'Mistakes', lock: 'Locked' } as Record<string, string>)[c.status]}</div>
                 <div style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: '#14202e' }}>{money(c.profit)}</div>
+                {c.noCost ? <div style={{ fontSize: 13, fontWeight: 700, color: '#b4271f' }}>Not final · {c.noCost} no cost</div> : null}
                 {(c.bad || c.warn) ? <div style={{ fontSize: 13 }}>{c.bad ? `${c.bad} mistake${c.bad > 1 ? 's' : ''} ` : ''}{c.warn ? `${c.warn} to check` : ''}</div> : null}
               </button></Tooltip>; } })),
           ]} />
