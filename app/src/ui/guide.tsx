@@ -26,6 +26,7 @@ export const NEW_HELP: Record<string, [string, string, string]> = {
   'Bank match': ['Proof that the money is really there: payouts found in the bank / Wise, VA costs found on the card.', 'Open a row to see each payout and the bank line it matched. Red = not found.', 'Without a statement nothing is proven – ask the VA for it.'],
   'Accounts': ['Every account (shop) with its VA, team, type and VAT.', 'Change a value right in the table – it is saved at once and logged. Tick rows and press Set VA to give many shops to one VA.', 'Shops without a VA get no file reminders and no VA score.'],
   'Import': ['Brings in any file: Excel, CSV, Google Sheets, PDF, Word, pictures, zip, e-mails. Every tab and row is read.', 'Drop files or a folder, or paste Drive links. Then look at the list: change account or month, switch Use off, press OK on guesses.', 'A new layout is kept aside, never lost: map its columns once and the tool remembers it.'],
+  'Group report': ['All companies and accounts of one month on one page, with company and group totals.', 'Pick the month. Click an account line to see its money lines. Read the checks across all accounts at the bottom.', 'Accounts without an audit for that month are not in the totals.'],
   'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
 };
 

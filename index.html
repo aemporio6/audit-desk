@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.24.1';
+const APPV = '3.25.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6848,6 +6848,15 @@ Object.assign(window.AD_API, {
     const miss = (MAPF[kind] || []).filter(x => x[3] && !(cols[x[0]] > -1)); if (miss.length) return JSON.stringify({ ok: false, why: ['Choose a column for: ' + miss.map(x => x[1]).join(', ')] });
     applyMap(p, kind, +hrow, cols, true); p.notNeeded = false; p.ignored = false; place({ parts: [p], hint: f.hint, name: f.name, path: f.path }); f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok';
     await DB.put('files', f.id, f); await save('prefs'); invalidate(); log(`Mapped: ${f.name} used as ${KIND_LABEL[kind]}`); return JSON.stringify({ ok: true, count: p.count || 0, label: KIND_LABEL[kind] }); },
+});
+
+// v3.25 — Group report and checks across all accounts for the new screens
+Object.assign(window.AD_API, {
+  group: m => { const G = grpModel(m || ''); const row = r => ({ key: r.key, acct: r.a.id, name: r.a.name, company: r.company, sales: Math.round(r.sales), fees: Math.round(r.fees), cost: Math.round(r.cost), profit: Math.round(r.profit), shares: Math.round(r.shares), left: Math.round(r.left), bad: r.bad, warn: r.warn, lock: !!r.lock });
+    const tot = t => ({ sales: Math.round(t.sales), fees: Math.round(t.fees), cost: Math.round(t.cost), profit: Math.round(t.profit), shares: Math.round(t.shares), left: Math.round(t.left), bad: t.bad, warn: t.warn, lock: t.lock });
+    return JSON.stringify({ months: G.months, month: G.month, companies: (G.companies || []).map(c => ({ name: c.name, rows: c.rows.map(row), t: tot(c.t) })), T: G.T ? tot(G.T) : null, n: (G.rows || []).length }); },
+  checks: () => { let F = []; try { F = fraudChecks(); } catch (e) { logErr(e, 'api checks'); }
+    return JSON.stringify(F.map((f, i) => ({ n: i + 1, s: f.s, t: f.t, id: String(f.id || ''), why: String(f.why || ''), money: Math.round(f.money || 0), list: (f.list || []).map(x => typeof x === 'string' ? x : [x.acct, x.month, x.order].filter(Boolean).join(' · ')) }))); },
 });
 </script>
 </body></html>
