@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.5';
+const APPV = '3.37.6';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3804,8 +3804,8 @@ function reviewModel() {
     if (earlier.length) F.push({ s: 'info', t: `${earlier.length} refund${earlier.length > 1 ? 's are' : ' is'} for orders of an earlier month (no cost needed): ${idsTxt(earlier)}.` });
     if (uses && !single && R.ae.extra.length && false) { }
     if (false && ae.extra.length) F.push({ s: 'warn', t: `AliExpress shows ${ae.n} orders dated in ${MLL(m)}, but only ${ae.used} are used by eBay orders. ${ae.extra.length} extra: they were bought for another account, another month or are not sold yet (list below).` });
-    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { }
-    if (!stm) F.push({ s: 'warn', t: 'No bank / Wise statement: payouts are not proven.' });
+    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { } let stmHere = false; try { stmHere = !stm && stmtByFolder(a.id, m); } catch (e) { }
+    if (!stm) F.push({ s: 'warn', t: stmHere ? 'The bank / Wise statement of this account is here, but the eBay payouts are not in it (paid to another bank?). Add the statement of the bank that gets the eBay payouts.' : 'No bank / Wise statement: payouts are not proven.' });
     const sh = K.shots[a.id + '|' + m]; let shBad = null;
     if (sh) { try { const c = shotCompare(A, sh); shBad = c.filter(r => r.bad).map(r => r.k); if (shBad.length) F.push({ s: 'warn', t: `Seller Hub screenshot${sh.from && sh.to && (sh.from < A.start || sh.to > A.end) ? ' (' + sh.from + ' to ' + sh.to + ', compared with all those months together)' : ''} does not match on: ${shBad.join(', ')}.` }); } catch (e) { } }
     else {
@@ -3814,7 +3814,7 @@ function reviewModel() {
     }
     let open = 0; try { open = issuesAll().filter(i => i.acctId === a.id && i.month === m && isOpen(i)).length; } catch (e) { }
     const bad = F.filter(f => f.s === 'bad').length, warn = F.filter(f => f.s === 'warn').length;
-    R.rows.push({ a, m, A, sold: sold.length, nOr: om.inOr, nTxn: om.inTxn, onlyTxn, onlyOr, noCost, src, ae, stm, shot: !!sh, F, bad, warn, open, verdict: bad ? 'mistakes' : warn ? 'check' : 'clean' });
+    R.rows.push({ a, m, A, sold: sold.length, nOr: om.inOr, nTxn: om.inTxn, onlyTxn, onlyOr, noCost, src, ae, stm, stmHere, shot: !!sh, F, bad, warn, open, verdict: bad ? 'mistakes' : warn ? 'check' : 'clean' });
     R.accts.add(a.id); R.months.add(m);
   });
   K.acc.filter(a => accPass(a) && a.Platform && a.Platform !== 'eBay').forEach(a => auditMonths().filter(monthPass).forEach(m => {
@@ -3822,10 +3822,10 @@ function reviewModel() {
     const O = A.orders || [], sold = O.filter(o => o.gross > 0), F = [], noCost = sold.filter(o => o.cost == null || o.cost === '');
     if (noCost.length) F.push({ s: 'bad', t: `${noCost.length} order${noCost.length > 1 ? 's have' : ' has'} no cost: ${idsTxt(noCost)}.` });
     if (A.sums.refunds) F.push({ s: 'info', t: `Refunds in the month: ${fmt(-A.sums.refunds)}.` });
-    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { }
+    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { } let stmHere = false; try { stmHere = !stm && stmtByFolder(a.id, m); } catch (e) { }
     F.push({ s: 'warn', t: `${a.Platform}: payouts are not matched to a bank statement yet.` });
     const bad = F.filter(f => f.s === 'bad').length, warn = F.filter(f => f.s === 'warn').length;
-    R.rows.push({ a, m, A, sold: sold.length, nOr: A.sums.orders, nTxn: null, onlyTxn: [], onlyOr: [], noCost, src: {}, ae: { n: null, used: 0, extra: [] }, stm, shot: false, F, bad, warn, open: 0, verdict: bad ? 'mistakes' : warn ? 'check' : 'clean' }); R.accts.add(a.id); R.months.add(m);
+    R.rows.push({ a, m, A, sold: sold.length, nOr: A.sums.orders, nTxn: null, onlyTxn: [], onlyOr: [], noCost, src: {}, ae: { n: null, used: 0, extra: [] }, stm, stmHere, shot: false, F, bad, warn, open: 0, verdict: bad ? 'mistakes' : warn ? 'check' : 'clean' }); R.accts.add(a.id); R.months.add(m);
   }));
   activeParts().forEach(p => { if (p.monthGuess || p.waiting || (p.check && p.placedBy === 'best guess')) R.guess.push({ f: p._file.name, kind: p.label || KIND_LABEL[p.kind] || p.kind, acct: p.acct, month: p.month, why: p.waiting ? 'waiting for an account' : p.monthGuess ? 'month is a guess' : 'placed by best guess' }); });
   R.rows.sort((x, y) => x.a.name.localeCompare(y.a.name) || y.m.localeCompare(x.m));
@@ -4130,7 +4130,7 @@ function controlModel() {
   rv.rows.forEach(r => { if (!months.includes(r.m)) return; const key = r.a.id + '|' + r.m, A = r.A; T.cells++;
     const held = Object.values(A.holdAmt || {}).reduce((x, v) => x + (v < 0 ? -v : 0), 0), noCostSales = (r.noCost || []).reduce((x, o) => x + (o.gross || 0), 0);
     r.risk = held + noCostSales + ((rv.ae.extraBy || {})[r.a.id] || (rv.ae.accts === 1 ? rv.ae.extra : [])).filter(e => (e.date || '').slice(0, 7) === r.m).reduce((x, e) => x + (e.amount || 0), 0); r.locked = !!K.locks[key];
-    r.missing = []; if (A.kind === 'ebay') { if (!r.nOr) r.missing.push('Orders report'); if (!r.stm) r.missing.push('bank statement'); if ((r.noCost || []).length && !(activeParts('ae_orders') || []).length) r.missing.push('AliExpress export'); }
+    r.missing = []; if (A.kind === 'ebay') { if (!r.nOr) r.missing.push('Orders report'); if (!r.stm) r.missing.push(r.stmHere ? 'bank statement with the eBay payouts' : 'bank statement'); if ((r.noCost || []).length && !(activeParts('ae_orders') || []).length) r.missing.push('AliExpress export'); }
     T.profit += A.profit || 0; T.saleProfit += sv[key] != null ? sv[key] : (A.profit || 0); T.risk += r.risk; if (r.locked) T.locked++; else T.open++; T.bad += r.bad; T.warn += r.warn; T.missing += r.missing.length;
     r.F.forEach(f => { if (f.s === 'bad' || f.s === 'warn') todo.push({ a: r.a, m: r.m, s: f.s, t: f.t, money: Math.abs(f.money || 0), kind: f.kind || '' }); });
   });
