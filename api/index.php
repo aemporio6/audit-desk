@@ -7,7 +7,7 @@
 // Secrets never live here: the database password etc. are in ~/audit_desk/config.php (outside public_html).
 declare(strict_types=1);
 
-const AD_API_VERSION = '1.3.0';
+const AD_API_VERSION = '1.4.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
 const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
@@ -45,6 +45,7 @@ function ad_install(): array {
   ];
   foreach ($sql as $q) $db->exec($q);
   if (ad_is_mysql()) $db->exec('ALTER TABLE ad_settings MODIFY v MEDIUMTEXT'); // the night result can be bigger than 64 KB
+  try { $db->exec('CREATE INDEX ad_access_ip_at ON ad_access (ip, at)'); } catch (Throwable $e) { } // already there
   return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
@@ -86,7 +87,7 @@ function ad_caller(bool $required = true): ?array {
     if ($email && in_array($email, $owners, true)) return $GLOBALS['ad_who'] = ['who' => $email, 'owner' => true, 'write' => true, 'key' => null, 'role' => 'owner', 'read' => true, 'accounts' => []];
     if ($email) { $u = ad_user($email); if ($u && (int)$u['active']) { ad_db()->prepare('UPDATE ad_users SET last_seen = ? WHERE email = ?')->execute([ad_now(), $email]); return $GLOBALS['ad_who'] = ['who' => $email, 'owner' => false, 'write' => false, 'key' => null, 'role' => $u['role'], 'read' => in_array($u['role'], AD_READ_ROLES, true), 'accounts' => json_decode((string)$u['accounts'], true) ?: []]; } }
     $GLOBALS['ad_who'] = ['who' => $email ?: 'unknown Google account', 'role' => 'refused'];
-    if ($required) ad_fail(403, 'not_allowed', 'This Google account may not use the Audit Desk server.');
+    if ($required) { ad_rate_refused(); ad_fail(403, 'not_allowed', 'This Google account may not use the Audit Desk server.'); }
     return null;
   }
   $key = ad_header('X-Api-Key');
@@ -94,10 +95,10 @@ function ad_caller(bool $required = true): ?array {
     $s = ad_db()->prepare('SELECT * FROM ad_api_keys WHERE key_hash = ? AND active = 1'); $s->execute([hash('sha256', $key)]); $r = $s->fetch();
     if ($r) { ad_db()->prepare('UPDATE ad_api_keys SET last_used = ? WHERE id = ?')->execute([ad_now(), $r['id']]); return $GLOBALS['ad_who'] = ['who' => 'key:' . $r['name'], 'owner' => false, 'write' => (bool)$r['can_write'], 'key' => (int)$r['id'], 'role' => 'key', 'read' => true, 'accounts' => []]; }
     $GLOBALS['ad_who'] = ['who' => 'wrong key …' . substr($key, -4), 'role' => 'refused'];
-    if ($required) ad_fail(403, 'bad_key', 'This API key is wrong or switched off.');
+    if ($required) { ad_rate_refused(); ad_fail(403, 'bad_key', 'This API key is wrong or switched off.'); }
     return null;
   }
-  if ($required) ad_fail(401, 'sign_in', 'Sign in with Google (or send an API key).');
+  if ($required) { ad_rate_refused(); ad_fail(401, 'sign_in', 'Sign in with Google (or send an API key).'); }
   return null;
 }
 function ad_need_owner(array $who): void { if (!$who['owner']) ad_fail(403, 'owner_only', 'Only the owner can do this.'); }
@@ -252,6 +253,15 @@ function ad_backup_drill(): array {
 }
 
 // ---------- routes ----------
+// v1.4 — rate limits: a flood from one address is slowed down; many refused sign-ins from one address are slowed and then
+// told to wait. A valid owner sign-in is never refused by these limits (it is checked first).
+const AD_RATE_PER_MIN = 300, AD_REFUSED_15MIN = 20;
+function ad_ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64); }
+function ad_count_ip(int $sec, bool $refusedOnly): int { try {
+  $q = 'SELECT COUNT(*) AS n FROM ad_access WHERE ip = ? AND at >= ?' . ($refusedOnly ? ' AND status IN (401, 403, 429)' : '');
+  $s = ad_db()->prepare($q); $s->execute([ad_ip(), gmdate('Y-m-d\TH:i:s\Z', time() - $sec)]); return (int)($s->fetch()['n'] ?? 0); } catch (Throwable $e) { return 0; } }
+function ad_rate_flood(): void { if (ad_count_ip(60, false) > AD_RATE_PER_MIN) { header('Retry-After: 30'); ad_fail(429, 'slow_down', 'Too many calls from this address in one minute. Wait 30 seconds.'); } }
+function ad_rate_refused(): void { $n = ad_count_ip(900, true); if ($n >= AD_REFUSED_15MIN) { usleep(min(3000000, 150000 * ($n - AD_REFUSED_15MIN + 1))); header('Retry-After: 300'); ad_fail(429, 'too_many_refused', 'Too many refused sign-ins from this address. Wait 5 minutes and try again.'); } }
 function ad_route(): void {
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   $path = '/' . trim((string)($_GET['r'] ?? ($_SERVER['PATH_INFO'] ?? '')), '/');
@@ -259,7 +269,7 @@ function ad_route(): void {
   $c = ad_config(); $origin = ad_header('Origin'); $allowed = $c['origins'] ?? ['https://audit.moreorderz.com', 'https://aemporio6.github.io'];
   if ($origin && in_array($origin, $allowed, true)) { header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Api-Key'); header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS'); }
   if ($method === 'OPTIONS') { http_response_code(204); exit; }
-  if ($path !== '/health') ad_access_log($method, $path);
+  if ($path !== '/health') { ad_access_log($method, $path); ad_rate_flood(); }
 
   if ($path === '/health') { $s = null; try { $s = ad_state(); } catch (Throwable $e) { ad_fail(503, 'db', 'The database is not reachable.'); } ad_out(200, ['ok' => true, 'api' => AD_API_VERSION, 'has_data' => (bool)$s, 'version' => $s ? (int)$s['version'] : 0, 'saved_at' => $s['saved_at'] ?? null]); }
 

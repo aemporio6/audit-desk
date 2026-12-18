@@ -108,5 +108,9 @@ ok "night: a key cannot start it" "$(c -X POST -H "X-Api-Key: $H" -d '{}' ${B}ni
 ok "night: the helper (a key) can read the result for the morning email" "$(c -H "X-Api-Key: $H" ${B}night)" '"files":3'
 ok "night: no Drive pass in backups" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now >/dev/null; gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c night_token || true)" '^0'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
+# rate limits: many refused sign-ins from one address are told to wait; the owner is never refused by them
+for i in $(seq 1 22); do c -H 'Authorization: Bearer bad' ${B}state >/dev/null; done
+ok "many refused sign-ins: told to wait" "$(c -H 'Authorization: Bearer bad' ${B}state)" 'too_many_refused'
+ok "owner still gets in after the refusals" "$(c -H 'Authorization: Bearer good' ${B}state)" '"ok":true'
 kill $PID; rm -rf "$T"
 [ $fails = 0 ] && echo "ALL API TESTS PASS" || { echo "$fails API TESTS FAILED"; exit 1; }
