@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.38.5';
+const APPV = '3.38.7';
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -549,7 +549,7 @@ function costsFor(acctId) {
   // cost lists by SKU: the account's own lists first (by folder / file name), then lists of no account, then the other accounts' lists
   // (own stock, e.g. B- SKUs, is sold on several shops). Same order every time, so the cost never changes with the reading order.
   const owner = p => { const f = p._file || {}; const g = (p.sheet && guessAcct(p.sheet)) || guessAcct((f.path || '') + ' ' + (f.name || '')); return g ? g.id : null; };
-  const SP = activeParts('stock_cost'); const byName = (a, b) => String(a._file && a._file.name).localeCompare(String(b._file && b._file.name)) || String(a.sheet).localeCompare(String(b.sheet)); const stock = SP.filter(p => owner(p) === acctId).sort(byName).concat(SP.filter(p => !owner(p)).sort(byName), SP.filter(p => owner(p) && owner(p) !== acctId).sort(byName)).flatMap(p => p.rows).filter(r => { const k = String(r.sku || ''); return k && !AD.cleanOrder(k) && !/^\d{4}-\d{2}-\d{2}/.test(k) && !/^[\d.,\s£$-]+$/.test(k) && !/^(pending|actual|total|sku)\b/i.test(k); });
+  const SP = activeParts('stock_cost').filter(p => !/listing|pricing|price\s*list/i.test(p.sheet || '')); /* selling-price tabs are never costs (also when a big file could not be read again) */ const byName = (a, b) => String(a._file && a._file.name).localeCompare(String(b._file && b._file.name)) || String(a.sheet).localeCompare(String(b.sheet)); const stock = SP.filter(p => owner(p) === acctId).sort(byName).concat(SP.filter(p => !owner(p)).sort(byName), SP.filter(p => owner(p) && owner(p) !== acctId).sort(byName)).flatMap(p => p.rows).filter(r => { const k = String(r.sku || ''); return k && !AD.cleanOrder(k) && !/^\d{4}-\d{2}-\d{2}/.test(k) && !/^[\d.,\s£$-]+$/.test(k) && !/^(pending|actual|total|sku)\b/i.test(k); });
   // stock-in entries override (latest)
   const si = K.stockIn.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(s => ({ sku: s.sku, cost: s.cost, tab: 'confirmed stock in' }));
   return AD.buildCosts(va, stock.concat(si));
@@ -6189,6 +6189,8 @@ window.AD_API.oldAccounts = async key => { const snap = await DB.get('kv', key).
 window.AD_API.replaceParts = ids => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); const I = new Set(JSON.parse(ids)); let n = 0;
   FILES.forEach(f => { const w = f.parts.filter(p => I.has(p.acct) && !p.userSet && p.placedBy !== 'your choice'); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: {}, name: f.name, path: f.path }); n += w.length; DB.put('files', f.id, f).catch(() => { }); });
   replaceWaiting(); invalidate(); return JSON.stringify({ ok: true, placedAgain: n }); };
+// private tabs or columns kept by an older version (before v3.36) are removed from what is stored
+setTimeout(() => { try { let n = 0; FILES.forEach(f => { const c = privClean(f); if (c) { n += c; DB.put('files', f.id, f).catch(() => { }); } }); if (n) { log(`Private data removed from ${n} kept places`); invalidate(); } } catch (e) { logErr(e, 'private clean'); } }, 8000);
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
