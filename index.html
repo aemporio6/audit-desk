@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.36.0';
+const APPV = '3.37.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -321,6 +321,7 @@ function guessMonth(text) {
   if (!mo) return null; if (!y) { const now = new Date(); y = now.getFullYear(); if (mo > now.getMonth() + 1) y--; }
   return `${y}-${String(mo).padStart(2, '0')}`;
 }
+function notShopTab(t) { const w = String(t).toLowerCase().split(/[^a-z0-9]+/).filter(x => x && !MONTH_WORDS[x] && !/^\d+$/.test(x) && !/^(orders?|ordders?|sheets?|spread\s*sheets?|spreadsheets?|copy|of|new|old|list|data|tab)$/.test(x)); return w.join('').length < 3; }
 function newSheetAccount(name, platform) {
   const n = String(name).replace(/\s+/g, ' ').trim(); const ex = K.acc.find(a => AD.norm(a.name) === AD.norm(n)); if (ex) return ex;
   const a = { id: 'a' + AD.norm(n) + (K.acc.some(x => x.id === 'a' + AD.norm(n)) ? Date.now().toString(36) : ''), name: n, seller: '', aliases: [n], Team: '', Company: n, Platform: platform || 'Marketplace', Site: ['UK (£)'], type: 'Dropship', va: '', vat: 'Not VAT registered', cf: {}, isNew: true };
@@ -376,8 +377,11 @@ function place(rec) {
       let a = acctBySeller(p.seller);
       if (!a && p.seller) {
         // a new seller ID: first give it to the account the file was added for, or whose name is in the folder name
-        const cand = [h.acct ? acctById(h.acct) : null, guessAcct((rec.path || '') + ' ' + rec.name)].find(x => x && !x.seller);
-        if (cand) { cand.seller = p.seller; cand.isNew = false; save('acc'); a = cand; p.notes.push({ t: 'ok', m: `Seller ID “${p.seller}” was added to ${cand.name}.` }); log(`Seller ID ${p.seller} added to ${cand.name}`); }
+        const FX = K.prefs && K.prefs.fixedAcc;
+        const cand = [h.acct ? acctById(h.acct) : null, guessAcct((rec.path || '') + ' ' + rec.name)].find(x => x && (FX || !x.seller));
+        if (cand && FX && cand.seller && AD.norm(cand.seller) !== AD.norm(p.seller)) { cand.aliases = [...new Set([...(cand.aliases || []), p.seller])]; save('acc'); a = cand; p.check = true; p.notes.push({ t: 'warn', m: `Second seller ID “${p.seller}” found in the ${cand.name} folder. It was added to ${cand.name}. If it is a different shop, move it.` }); log(`Seller ID ${p.seller} added to ${cand.name} (same folder)`); }
+        else if (!cand && FX) { p.waiting = true; p.check = true; p.notes.push({ t: 'warn', m: `Seller ID “${p.seller}” is not one of the accounts in your original folder. Kept aside; choose its account.` }); }
+        else if (cand) { cand.seller = p.seller; cand.isNew = false; save('acc'); a = cand; p.notes.push({ t: 'ok', m: `Seller ID “${p.seller}” was added to ${cand.name}.` }); log(`Seller ID ${p.seller} added to ${cand.name}`); }
         else { a = newAccountFromSeller(p.seller, 'eBay'); p.check = true; p.newAcct = true; const seg = String(rec.path || '').split('/').filter(Boolean).pop(); if (seg && !/audit|report|month|team/i.test(seg)) { a.aliases.push(seg); save('acc'); } p.notes.push({ t: 'warn', m: `New seller ID “${p.seller}”, so a new account “${a.name}” was made. If it is one of your accounts, open it and choose “Merge into…”.`, fix: { act: 'editAcct', id: a.id, label: 'Open account' } }); }
       }
       if (!a && h.acct) a = acctById(h.acct);
@@ -404,10 +408,12 @@ function place(rec) {
       const onb = /onbuy/i.test(rec.name + ' ' + (rec.path || '') + ' ' + (p.sheet || '') + ' ' + (p.shop || ''));
       let a = null, how = '';
       if (p.shop && (/\.(csv|tsv|txt)$/i.test(rec.name) || AD.norm(rec.name).startsWith(AD.norm(p.shop)))) p.shop = ''; // a single-sheet file: its name is not a shop name
+      if (p.shop && !guessAcct(p.shop) && (notShopTab(p.shop) || (K.prefs && K.prefs.fixedAcc))) p.shop = ''; // a month or "orders" tab, or accounts fixed from the original folder
       if (p.shop) { a = guessAcct(p.shop); if (a) how = 'company name on the tab'; else { a = newSheetAccount(p.shop, onb ? 'OnBuy' : 'Marketplace'); how = 'new account from the tab name'; p.newAcct = true; } }
       if (!a && h.acct) { a = acctById(h.acct); how = 'your choice'; }
       if (!a) { a = guessAcct(rec.name + ' ' + (rec.path || '')); if (a) how = 'its name'; }
       if (!a && onb) { const L = K.acc.filter(x => /onbuy/i.test(x.name + ' ' + (x.Platform || ''))); if (L.length === 1) { a = L[0]; how = 'the only OnBuy account'; } }
+      if (!a && K.prefs && K.prefs.fixedAcc) { p.acct = null; p.waiting = true; p.check = true; p.placedBy = ''; p.platform = onb ? 'OnBuy' : 'Marketplace'; if (!p.month) p.month = guessMonth((p.sheet || '') + ' ' + rec.name) || h.month || null; p.notes.push({ t: 'warn', m: 'Its account is not clear from the folder or file name. Kept aside; choose its account.' }); return; }
       if (!a) { a = newSheetAccount(String(rec.name).replace(/\.[a-z0-9]+$/i, '').replace(/\s*order\s*sheet\s*/i, ' ').trim() || 'Marketplace', onb ? 'OnBuy' : 'Marketplace'); how = 'new account from the file name'; p.newAcct = true; }
       p.acct = a.id; p.placedBy = how; p.platform = onb ? 'OnBuy' : (a.Platform || 'Marketplace');
       if (!p.month) p.month = guessMonth((p.sheet || '') + ' ' + rec.name) || h.month || null;
@@ -6097,7 +6103,7 @@ window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs ||
   const old = K.acc || []; const byCode = c => old.find(a => (a.aliases || []).concat([a.name || '']).some(x => String(x).toUpperCase().startsWith(c.toUpperCase())));
   K.acc = defs.map(d => { const o = byCode(d.code); return { id: 'b' + d.code.toLowerCase().replace(/[^a-z0-9]/g, ''), name: d.shop, seller: d.seller || (o && o.seller) || '', aliases: [...new Set([d.code, d.shop, d.client, ...(d.folders || []), ...((o && o.seller) ? [o.seller] : [])].filter(Boolean))],
     Team: d.team, Company: d.client || '', Platform: 'eBay', Site: ['UK (£)'], type: (o && o.type) || 'Dropship', va: d.va || '', vat: (o && o.vat) || 'Not VAT registered', cf: {}, code: d.code }; });
-  K.reg.Team = [...new Set(defs.map(d => d.team))];
+  K.reg.Team = [...new Set(defs.map(d => d.team))]; K.prefs.fixedAcc = true;
   // 3. a clean start for everything that belonged to the old data
   ['iss', 'locks', 'shots', 'history', 'skips'].forEach(k => { K[k] = Array.isArray(K[k]) ? [] : {}; }); K.adj = []; K.stockIn = []; K.expenses = [];
   ['cases', 'seen', 'agree', 'mcost', 'mcostNo', 'sepShops', 'nightFiles', 'driveLast'].forEach(k => delete K.prefs[k]);
@@ -6105,6 +6111,13 @@ window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs ||
   if (typeof DRV !== 'undefined') { DRV.seen = {}; await DB.put('kv', 'driveSeen', {}).catch(() => { }); }
   await save(...keepKeys); changeLog('start', 'MASTER EBAY', 'old data set aside at ' + ts, defs.length + ' accounts from the folder', 'owner asked: start from the original folder'); invalidate();
   return JSON.stringify({ ok: true, aside: 'aside_' + ts, accounts: K.acc.length }); };
+// v3.37 — accounts fixed from the original folder: remove accounts the reader made by itself (from tab names / unknown seller IDs)
+// and place their files again by folder / file name; anything still unclear waits for the owner's choice.
+window.AD_API.fixedTidy = async () => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false });
+  K.prefs.fixedAcc = true; const gone = K.acc.filter(a => a.isNew && !a.code); const names = gone.map(a => a.name);
+  K.acc = K.acc.filter(a => !gone.includes(a)); const n = repairOrphans(); await save('acc', 'prefs'); for (const f of FILES) await DB.put('files', f.id, f).catch(() => { });
+  if (names.length) changeLog('tidy', 'accounts', names.join(', '), 'removed', 'accounts are fixed from the original folder'); invalidate();
+  return JSON.stringify({ ok: true, removed: names, placedAgain: n, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with

@@ -30,6 +30,13 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     const pv = await pa.evaluate(async () => { const enc = t => new TextEncoder().encode(t); await intake(new File([enc('Site,User Name,Password\nebay,shop1,abc123\n')], 'Account Login Details.csv'), {});
       await intake(new File([enc('Date,Description,Amount,Card Number\n2026-10-03,ALIEXPRESS,-12.50,4111111111111111\n')], 'bank oct.csv'), {}); return { login: FILES.some(x => /Login/.test(x.name)), card: JSON.stringify(FILES.map(f => f.parts.map(p => [p.rowsRaw || null, p.rows || null, p.lines || null]))).includes('4111111111111111') }; });
     if (pv.login || pv.card) fail('private data was kept: ' + JSON.stringify(pv)); else console.log('PASS private data (logins, card numbers) left out');
+    // accounts fixed from the original folder: month / "orders" tabs never make accounts; a file goes to the account named in its folder
+    const fx = await pa.evaluate(() => { const tabs = ['June-orders', 'AUG ORDERS SHEET', 'ORDDERS', 'Nov-Orders', 'Sept-orders'].every(notShopTab) && !notShopTab('Brit Choice');
+      const n0 = K.acc.length; K.acc.push({ id: 'bfx1', name: 'Fxshop', seller: 'fx-seller', aliases: ['BAY-901', 'Fxshop'], code: 'BAY-901', Team: 'T' }); K.prefs.fixedAcc = true;
+      const rec = { name: 'orders.xlsx', path: 'MASTER/Team T/BAY-901 Fxshop', hint: {}, parts: [{ kind: 'mkt_orders', shop: 'Trendz-Orders', sheet: 'Trendz-Orders', rows: [] }, { kind: 'ebay_orders', seller: 'other-seller', rows: [] }] };
+      place(rec); const r2 = { name: 'x.xlsx', path: 'MASTER/misc', hint: {}, parts: [{ kind: 'mkt_orders', shop: 'Brit Choice', sheet: 'Brit Choice', rows: [] }] }; place(r2);
+      const out = { tabs, a: rec.parts.map(p => p.acct), n: K.acc.length - n0, w: r2.parts[0].waiting }; K.acc = K.acc.filter(a => a.id !== 'bfx1' && a.id !== 'aothersell'); delete K.prefs.fixedAcc; return out; });
+    if (!fx.tabs || fx.a[0] !== 'bfx1' || fx.a[1] !== 'bfx1' || fx.n !== 1 || !fx.w) fail('accounts fixed from the folder: ' + JSON.stringify(fx)); else console.log('PASS accounts from the original folder: no accounts made from tab names, files go by folder');
     // B: new screens, empty data, everything dropped in the importer
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
     await p.route('https://**', r => r.abort()); await p.goto(base + '/next/index.html#/import'); await p.waitForSelector('[data-tour=drop] input[type=file]', { state: 'attached', timeout: 90000 });
