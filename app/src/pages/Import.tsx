@@ -28,7 +28,7 @@ type Row = FilePart & { file: FileRec; rk: string };
 export default function Import() {
   const { reload, board } = useData(); const nav = useNavigate(); const f = useFilters(['state', 'kind', 'acct', 'fmonth']);
   const [queue, setQueue] = useState<Q[]>([]); const [links, setLinks] = useState(''); const [linkBusy, setLinkBusy] = useState(false); const [linkOut, setLinkOut] = useState<{ what: string; err?: string; msg?: string }[] | null>(null);
-  const [mapT, setMapT] = useState<{ fid: string; i: number } | null>(null);
+  const [mapT, setMapT] = useState<{ fid: string; i: number } | null>(null); const [sel, setSel] = useState<string[]>([]); const [bAcct, setBAcct] = useState<string | undefined>(); const [bMonth, setBMonth] = useState<string | undefined>();
   const [D, setD] = useState<FilesData | null>(null); const [tab, setTab] = useState('all'); const busy = useRef(false); const pending = useRef<{ f: File; path: string; key: string }[]>([]);
   const load = () => getFiles().then(setD).catch(() => setD(null));
   useEffect(() => { load(); }, [board?.at]);
@@ -91,7 +91,15 @@ export default function Import() {
           { key: 'acct', label: 'Account', options: optionsOf(base, get.acct, v => names[v] ?? (v === '*' ? 'All accounts' : v)), width: 200 },
           { key: 'fmonth', label: 'Month', options: optionsOf(base, get.fmonth, v => /^\d{4}-\d{2}$/.test(v) ? monthName(v) : v) },
         ]} />
-        <Table<Row> rowKey="rk" dataSource={shown} loading={!D} size="middle" pagination={{ pageSize: 25, showSizeChanger: true }} scroll={{ x: 1250 }}
+        {sel.length > 0 && <Space wrap style={{ marginBottom: 12, padding: 10, background: '#f3f6fa', borderRadius: 8, width: '100%' }}>
+          <b>{sel.length} selected:</b>
+          <Select value={bAcct} onChange={setBAcct} placeholder="Put under account…" style={{ width: 230 }} showSearch optionFilterProp="label" allowClear options={(D?.accounts ?? []).map(a => ({ value: a.id, label: a.name }))} aria-label="Account for selected" />
+          <Select value={bMonth} onChange={setBMonth} placeholder="Month…" style={{ width: 170 }} allowClear options={months.map(m => ({ value: m, label: monthName(m) }))} aria-label="Month for selected" />
+          <Button type="primary" disabled={!bAcct && !bMonth} onClick={async () => { let n = 0; for (const k of sel) { const r = rowsAll.find(x => x.rk === k); if (!r || r.acct === '*') continue; const o: Parameters<typeof setPart>[2] = {}; if (bAcct) o.acct = bAcct; if (bMonth) o.month = bMonth; const x = await setPart(r.file.id, r.i, o); if (x.ok) n++; } message.success(`${n} part${n === 1 ? '' : 's'} changed – the audit is worked out again.`); setSel([]); setBAcct(undefined); setBMonth(undefined); load(); reload(); }}>Apply to selected</Button>
+          <Button onClick={async () => { let n = 0; for (const k of sel) { const r = rowsAll.find(x => x.rk === k); if (r && r.state === 'check') { const x = await setPart(r.file.id, r.i, { ok: true }); if (x.ok) n++; } } message.success(`${n} marked OK.`); setSel([]); load(); reload(); }}>Mark selected OK</Button>
+          <Button type="link" onClick={() => setSel([])}>Clear selection</Button>
+        </Space>}
+        <Table<Row> rowKey="rk" dataSource={shown} rowSelection={{ selectedRowKeys: sel, onChange: k => setSel(k as string[]), preserveSelectedRowKeys: true }} loading={!D} size="middle" pagination={{ pageSize: 25, showSizeChanger: true }} scroll={{ x: 1250 }}
           locale={{ emptyText: tab === 'this' ? 'Drop files above – what was read appears here.' : 'No files yet.' }}
           columns={[
             { title: 'File · tab', key: 'f', width: 280, render: (_, r) => <><Typography.Text strong>{r.file.name}</Typography.Text>{r.sheet ? <Typography.Text type="secondary"> · {r.sheet}</Typography.Text> : null}<br /><Typography.Text type="secondary" style={{ fontSize: 13 }}>{r.file.path ? r.file.path + ' · ' : ''}{r.file.added.slice(0, 10)}</Typography.Text></> },
