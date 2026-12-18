@@ -1,0 +1,46 @@
+// Importer on the new screens: anything goes in (Excel, CSV, zip, Word, picture, unknown binary), nothing errors,
+// and the audit from the importer equals the audit of the same files read directly (to the penny).
+const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const http = require('http'); const os = require('os'); const { execFileSync } = require('child_process');
+const root = path.join(__dirname, '..'), dir = path.join(__dirname, 'golden/data');
+const T = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png' };
+const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('content-type', T[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } });
+const fail = m => { console.log('FAIL', m); process.exitCode = 1; };
+srv.listen(0, async () => { const base = `http://127.0.0.1:${srv.address().port}`; const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'imp-')); const b = await chromium.launch();
+  try {
+    // extra files: a zip of all golden files, a Word file with a table, a picture, an unknown binary
+    execFileSync('python3', ['-c', `import zipfile,sys,os
+z=zipfile.ZipFile(sys.argv[1]+'/golden.zip','w')
+[z.write(os.path.join(sys.argv[2],f),'month/'+f) for f in os.listdir(sys.argv[2])]
+z.close()
+d=zipfile.ZipFile(sys.argv[1]+'/notes.docx','w')
+d.writestr('[Content_Types].xml','<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+d.writestr('word/document.xml','<w:document xmlns:w="x"><w:body><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Order</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Cost</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:p><w:r><w:t>1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>2.50</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>')
+d.close()
+open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
+    fs.copyFileSync(path.join(root, 'icons/icon-192.png'), path.join(tmp, 'photo.png'));
+    // A: classic, files read directly
+    const pa = await (await b.newContext()).newPage(); await pa.route('https://**', r => r.abort()); await pa.goto(base + '/'); await pa.waitForTimeout(1000);
+    const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
+    const want = await pa.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } return JSON.parse(AD_API.board(false)).totals; }, files);
+    // B: new screens, empty data, everything dropped in the importer
+    const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
+    await p.route('https://**', r => r.abort()); await p.goto(base + '/next/index.html#/import'); await p.waitForSelector('[data-tour=drop] input[type=file]', { state: 'attached', timeout: 90000 });
+    await p.waitForFunction(() => { const f = document.querySelector('iframe'); return f && f.contentWindow.AD_API && f.contentWindow.AD_API.ready(); }, null, { timeout: 90000 });
+    const all = [path.join(tmp, 'golden.zip'), path.join(tmp, 'notes.docx'), path.join(tmp, 'photo.png'), path.join(tmp, 'random.bin')];
+    await p.setInputFiles('[data-tour=drop] input[type=file]', all);
+    await p.waitForSelector('text=Reading 4 of 4', { timeout: 120000 });
+    const got = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.board(false)).totals);
+    if (got.profit !== want.profit) fail(`profit from the importer ${got.profit} ≠ direct ${want.profit}`); else console.log('PASS importer audit = direct audit to the penny (' + got.profit + ')');
+    const F = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.files()));
+    const nm = F.files.map(f => f.name); for (const n of ['notes (tables).csv', 'photo.png', 'random.bin']) if (!nm.some(x => x === n || x.startsWith(n.split('.')[0]))) fail('not kept: ' + n);
+    if (!F.files.some(f => /Transaction/i.test(f.name) && /golden\.zip/.test(f.path))) fail('zip contents not read with their path');
+    console.log('PASS kept every file: ' + nm.length + ' files (zip opened, Word tables, picture, unknown binary)');
+    // a decision: switch one part off and on; account/month change
+    const B0 = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.board(false))); const tf = F.files.find(f => f.parts.some(q => q.kind === 'ebay_txn' && q.month === B0.months[B0.months.length - 1])); const fid = tf.id, pi = tf.parts.find(q => q.kind === 'ebay_txn' && q.month === B0.months[B0.months.length - 1]).i;
+    const off = await p.evaluate(async ([id, i]) => { const A = document.querySelector('iframe').contentWindow.AD_API; await A.setPart(id, i, JSON.stringify({ use: false })); const t1 = JSON.parse(A.board(false)).totals.profit; await A.setPart(id, i, JSON.stringify({ use: true })); const t2 = JSON.parse(A.board(false)).totals.profit; return [t1, t2]; }, [fid, pi]);
+    if (off[0] === want.profit || off[1] !== want.profit) fail('Use off/on does not change the audit: ' + off); else console.log('PASS Use off leaves it out, Use on brings it back');
+    await p.click('text=All files in the tool'); await p.waitForSelector('.ant-table-row');
+    if (errs.length) fail('page errors: ' + errs.slice(0, 3).join(' | '));
+  } catch (e) { fail(e.message); } finally { await b.close(); srv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+  if (!process.exitCode) console.log('ALL IMPORTER TESTS PASS');
+});

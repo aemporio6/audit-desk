@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.23.0';
+const APPV = '3.24.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6806,6 +6806,36 @@ Object.assign(window.AD_API, {
     Object.entries(map).forEach(([k, f]) => { if (x[k] === undefined) return; const v = String(x[k] || '').trim().slice(0, 80); if ((a[f] || '') === v) return; changeLog('account', a.name + ' · ' + k, a[f] || '', v, 'changed in the new screens'); a[f] = v;
       if (f === 'Team' && v && K.reg.Team && !K.reg.Team.includes(v)) { K.reg.Team.push(v); save('reg'); } });
     save('acc'); invalidate(); return JSON.stringify({ ok: true }); },
+});
+
+// v3.24 — Importer API for the new screens: takes ANY file (Excel, CSV, Google Sheet export, PDF, Word, pictures, zip, e-mail, JSON …)
+// through the tool's own importer; every file and every tab/part is listed with what it was read as, where it was placed,
+// and the owner decides: use it or not, which account, which month, what kind. Nothing is ever refused: unknown = kept aside.
+function partState(p) { return p.ignored ? 'ignored' : p.notNeeded ? 'not_needed' : p.needs ? 'aside' : p.replacedBy ? 'replaced' : p.waiting ? 'waiting' : p.check && !p.checked ? 'check' : 'used'; }
+Object.assign(window.AD_API, {
+  importFile: async (name, bytes, path) => { const before = new Set(FILES.map(f => f.id)); let r = null;
+    try { r = await intake(new File([bytes], name), {}, path || ''); } catch (e) { logErr(e, 'import ' + name); r = { msgs: [{ t: 'warn', m: `“${name}” could not be read (${e.message}). It is kept so nothing is lost.` }] }; }
+    invalidate(); const added = FILES.filter(f => !before.has(f.id)).map(f => f.id);
+    return JSON.stringify({ name, added, dup: !added.length && !!(r && r.rec), msgs: ((r && r.msgs) || []).map(m => ({ t: m.t || 'grey', m: String(m.m || '').replace(/<[^>]+>/g, '') })) }); },
+  importLinks: async text => { const links = String(text || '').split(/[\s,]+/).filter(Boolean), out = [];
+    if (typeof IS_WEB !== 'undefined' && IS_WEB && typeof gwOk === 'function' && !gwOk()) return JSON.stringify({ needSignIn: true, out });
+    if (typeof DRV === 'undefined' || !DRV.mcp) return JSON.stringify({ needSignIn: true, out });
+    for (const l of links) { const id = driveId(l); if (!id) { out.push({ what: l.slice(0, 60), err: 'Not a Google Drive link. For Dropbox, OneDrive or WeTransfer: download the file and drop it here.' }); continue; }
+      let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
+      if (!meta || !meta.id) { out.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
+      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.added = r.added || new Date().toISOString(); r.bad = false;
+      await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; } out.push({ what: meta.title || 'Drive link', msg: String(DRV.msg || '').replace(/<[^>]+>/g, '') }); }
+    invalidate(); return JSON.stringify({ out }); },
+  files: () => JSON.stringify({ kinds: Object.entries(KIND_LABEL).map(([k, l]) => ({ k, l })), accounts: K.acc.map(a => ({ id: a.id, name: a.name || a.id })),
+    files: FILES.filter(f => !f._hist).map(f => ({ id: f.id, name: f.name, path: f.path || '', added: f.added || f.at || '', size: f.size || 0, status: f.status || 'ok',
+      parts: (f.parts || []).map((p, i) => ({ i, kind: p.kind, label: KIND_LABEL[p.kind] || p.label || p.kind, sheet: p.sheet || '', acct: p.acct || '', month: p.month || '', count: p.count || (p.rows ? p.rows.length : p.lines ? p.lines.length : 0), placedBy: p.placedBy || '', state: partState(p), notes: (p.notes || []).map(n => String(n.m || n).replace(/<[^>]+>/g, '')).slice(0, 5) })) })) }),
+  setPart: async (fid, pi, o) => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false, why: ['File not found'] }); const p = f.parts[+pi]; if (!p) return JSON.stringify({ ok: false, why: ['Part not found'] }); const x = JSON.parse(o);
+    if (x.acct !== undefined && x.acct !== p.acct) { if (x.acct !== '*' && !acctById(x.acct)) return JSON.stringify({ ok: false, why: ['Account not found'] }); p.acct = x.acct; p.waiting = false; p.placedBy = 'your choice'; }
+    if (x.month !== undefined && x.month !== p.month) { if (x.month && !/^\d{4}-\d{2}$/.test(x.month)) return JSON.stringify({ ok: false, why: ['Month must be like 2026-11'] }); p.month = x.month || null; p.needs = null; p.monthGuess = false; }
+    if (x.use !== undefined) { p.ignored = !x.use; if (x.use) p.notNeeded = false; if (!x.use) p.needs = null; }
+    if (x.ok) p.checked = true;
+    f.status = f.parts.some(q => q.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); changeLog('file', f.name + (p.sheet ? ' · ' + p.sheet : ''), null, JSON.stringify(x), 'import choice'); return JSON.stringify({ ok: true }); },
+  removeFile: async fid => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false }); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); return JSON.stringify({ ok: true }); },
 });
 </script>
 </body></html>
