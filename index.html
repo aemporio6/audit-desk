@@ -212,8 +212,8 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.14';
-const READ_VER = '3.37.14'; // files read by an older reader are read again when brought in again
+const APPV = '3.37.15';
+const READ_VER = '3.37.15'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -4093,7 +4093,7 @@ function anomalies(a) {
   // 1. goods cost more than the sale
   L.forEach(({ m }) => { const loss = sold.filter(o => o._m === m && o.cost != null && !refd.has(o.order) && o.cost > o.gross); if (loss.length) put(m, 'warn', `${loss.length} order${loss.length > 1 ? 's' : ''} cost more on AliExpress than the buyer paid: ${loss.slice(0, 6).map(o => `${o.order} (sold ${N(o.gross)}, cost ${N(o.cost)})`).join(', ')}${loss.length > 6 ? ' …' : ''}. Check the price or the matched AliExpress order.`, loss.reduce((x, o) => x + o.cost - o.gross, 0), 'loss'); });
   // 2. one AliExpress order used as the cost of two eBay orders
-  const byAe = {}; sold.forEach(o => String(o.ae || '').split(/\s*\+\s*/).filter(x => x.length >= 8).forEach(id => (byAe[id] = byAe[id] || []).push(o)));
+  const byAe = {}; sold.forEach(o => String(o.ae || '').split(/\s*\+\s*/).filter(x => x.length >= 15 || !/^\d+$/.test(x)).filter(x => x.length >= 8).forEach(id => (byAe[id] = byAe[id] || []).push(o)));
   Object.entries(byAe).filter(([, v]) => v.length > 1).forEach(([id, v]) => put(v[0]._m, 'bad', `AliExpress order ${id} is used as the cost of ${v.length} eBay orders (${v.map(o => o.order).join(', ')}). One purchase can only be one order's cost.`, v.slice(1).reduce((x, o) => x + (o.cost || 0), 0), 'dupAE'));
   // 3. eBay fee much higher than normal on an order
   const rate = o => o.gross > 0 && o.fees ? o.fees / o.gross : null; const rs = sold.map(rate).filter(x => x != null).sort((x, y) => x - y); const med = rs.length ? rs[Math.floor(rs.length / 2)] : 0;
