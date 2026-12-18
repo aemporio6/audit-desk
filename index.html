@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.4';
+const APPV = '3.37.5';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -798,6 +798,8 @@ function repairOrphans() {
 }
 
 // a statement is used for an account only when at least one of that account's payouts is in it
+// no eBay Transaction report (so no payouts to match): a bank statement of that month kept in the account's own folder still counts
+function stmtByFolder(acctId, month) { return activeParts('statement').some(s => (s.start && s.end ? s.start <= month + '-31' && s.end >= month + '-01' : s.month === month) && s._file && (s.acct === acctId || (() => { const g = guessAcct((s._file.path || '') + ' ' + s._file.name); return g && g.id === acctId; })())); }
 function stmtsFor(txn, month) {
   const pays = txn.lines.filter(l => l.type === 'Payout').map(l => ({ a: -l.net, d: l.date }));
   const hit = s => s.rows.some(r => pays.some(p => Math.abs(r.amount - p.a) <= 1 && Math.abs(Date.parse(r.date) - Date.parse(p.d)) <= 7 * 864e5));
@@ -3802,7 +3804,7 @@ function reviewModel() {
     if (earlier.length) F.push({ s: 'info', t: `${earlier.length} refund${earlier.length > 1 ? 's are' : ' is'} for orders of an earlier month (no cost needed): ${idsTxt(earlier)}.` });
     if (uses && !single && R.ae.extra.length && false) { }
     if (false && ae.extra.length) F.push({ s: 'warn', t: `AliExpress shows ${ae.n} orders dated in ${MLL(m)}, but only ${ae.used} are used by eBay orders. ${ae.extra.length} extra: they were bought for another account, another month or are not sold yet (list below).` });
-    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : false; } catch (e) { }
+    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { }
     if (!stm) F.push({ s: 'warn', t: 'No bank / Wise statement: payouts are not proven.' });
     const sh = K.shots[a.id + '|' + m]; let shBad = null;
     if (sh) { try { const c = shotCompare(A, sh); shBad = c.filter(r => r.bad).map(r => r.k); if (shBad.length) F.push({ s: 'warn', t: `Seller Hub screenshot${sh.from && sh.to && (sh.from < A.start || sh.to > A.end) ? ' (' + sh.from + ' to ' + sh.to + ', compared with all those months together)' : ''} does not match on: ${shBad.join(', ')}.` }); } catch (e) { } }
@@ -3820,7 +3822,7 @@ function reviewModel() {
     const O = A.orders || [], sold = O.filter(o => o.gross > 0), F = [], noCost = sold.filter(o => o.cost == null || o.cost === '');
     if (noCost.length) F.push({ s: 'bad', t: `${noCost.length} order${noCost.length > 1 ? 's have' : ' has'} no cost: ${idsTxt(noCost)}.` });
     if (A.sums.refunds) F.push({ s: 'info', t: `Refunds in the month: ${fmt(-A.sums.refunds)}.` });
-    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : false; } catch (e) { }
+    let stm = false; try { const t = txnMerged(a.id, m); stm = t ? stmtsFor(t, m).length > 0 : stmtByFolder(a.id, m); } catch (e) { }
     F.push({ s: 'warn', t: `${a.Platform}: payouts are not matched to a bank statement yet.` });
     const bad = F.filter(f => f.s === 'bad').length, warn = F.filter(f => f.s === 'warn').length;
     R.rows.push({ a, m, A, sold: sold.length, nOr: A.sums.orders, nTxn: null, onlyTxn: [], onlyOr: [], noCost, src: {}, ae: { n: null, used: 0, extra: [] }, stm, shot: false, F, bad, warn, open: 0, verdict: bad ? 'mistakes' : warn ? 'check' : 'clean' }); R.accts.add(a.id); R.months.add(m);
