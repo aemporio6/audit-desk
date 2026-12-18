@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.0';
+const APPV = '3.37.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -401,7 +401,7 @@ function place(rec) {
       if (!a && h.acct) { a = acctById(h.acct); how = 'your choice'; }
       p.acct = a ? a.id : null; p.placedBy = how;
       if (p.kind === 'screenshot' || p.kind === 'pdf' || p.kind === 'stmt_image') { const d = guessMonth(rec.name + ' ' + rec.path), lm = latestMonth(p.acct); p.month = h.month || (lm && (!d || d > lm) ? lm : d) || AD.addMonths(thisMonth(), -1); p.monthGuess = !h.month; }
-      if (!p.acct && ['screenshot', 'pdf', 'stmt_image'].includes(p.kind)) { const g = bestGuessAcct(p.kind); if (g) { p.acct = g; p.placedBy = 'best guess'; p.check = true; if (p.monthGuess) { const lm = latestMonth(g); if (lm) p.month = lm; } } }
+      if (!p.acct && ['screenshot', 'pdf', 'stmt_image'].includes(p.kind) && !(K.prefs && K.prefs.fixedAcc)) { const g = bestGuessAcct(p.kind); if (g) { p.acct = g; p.placedBy = 'best guess'; p.check = true; if (p.monthGuess) { const lm = latestMonth(g); if (lm) p.month = lm; } } }
       if (!p.acct) { p.waiting = true; p.check = true; } // kept; placed by itself when its account's report arrives, and shown in Please check
     } else if (p.kind === 'mkt_orders') {
       // marketplace order sheet (OnBuy etc.): a tab named after a company goes to that company's account; other tabs to the account you chose / named in the file
@@ -6118,6 +6118,16 @@ window.AD_API.fixedTidy = async () => { if ((K.prefs.viewAs || 'Owner') !== 'Own
   K.acc = K.acc.filter(a => !gone.includes(a)); const n = repairOrphans(); await save('acc', 'prefs'); for (const f of FILES) await DB.put('files', f.id, f).catch(() => { });
   if (names.length) changeLog('tidy', 'accounts', names.join(', '), 'removed', 'accounts are fixed from the original folder'); invalidate();
   return JSON.stringify({ ok: true, removed: names, placedAgain: n, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
+// add (or correct) one account from the original folder, then place again every part that was waiting for an account
+window.AD_API.fixedAdd = async defJ => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false });
+  const d = JSON.parse(defJ), id = 'b' + d.code.toLowerCase().replace(/[^a-z0-9]/g, ''); let a = acctById(id); const was = a ? a.name : null;
+  if (!a) { a = { id, Platform: 'eBay', Site: ['UK (£)'], type: 'Dropship', vat: 'Not VAT registered', cf: {}, aliases: [] }; K.acc.push(a); }
+  Object.assign(a, { name: d.shop, seller: d.seller || a.seller || '', Team: d.team, Company: d.client || '', va: d.va || a.va || '', code: d.code, isNew: false });
+  a.aliases = [...new Set([...(a.aliases || []), d.code, d.shop, d.client, ...(d.folders || [])].filter(Boolean))];
+  if (d.team && !(K.reg.Team || []).includes(d.team)) K.reg.Team = [...(K.reg.Team || []), d.team];
+  let n = 0; FILES.forEach(f => { const w = f.parts.filter(p => p.waiting || !p.acct || (p.acct !== '*' && !acctById(p.acct)) || (p.placedBy === 'best guess' && !p.userSet && !K.locks[p.acct + '|' + p.month])); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: f.hint || {}, name: f.name, path: f.path }); n += w.filter(p => p.acct && !p.waiting).length; DB.put('files', f.id, f).catch(() => { }); });
+  replaceWaiting(); await save('acc', 'reg'); changeLog('account', d.code, was, d.shop + ' · ' + d.team, 'from the original folder'); invalidate();
+  return JSON.stringify({ ok: true, id, placed: n, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
