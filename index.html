@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.3';
+const APPV = '3.37.4';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -385,6 +385,7 @@ function place(rec) {
         else { a = newAccountFromSeller(p.seller, 'eBay'); p.check = true; p.newAcct = true; const seg = String(rec.path || '').split('/').filter(Boolean).pop(); if (seg && !/audit|report|month|team/i.test(seg)) { a.aliases.push(seg); save('acc'); } p.notes.push({ t: 'warn', m: `New seller ID “${p.seller}”, so a new account “${a.name}” was made. If it is one of your accounts, open it and choose “Merge into…”.`, fix: { act: 'editAcct', id: a.id, label: 'Open account' } }); }
       }
       if (!a && h.acct) a = acctById(h.acct);
+      if (!a && !p.seller) { const g = guessAcct((rec.path || '') + ' ' + rec.name); if (g) { a = g; p.placedBy = 'its folder'; p.notes.push({ t: 'ok', m: `No seller ID in this report, so it was put under ${g.name} by its folder / file name.` }); } else { p.waiting = true; p.check = true; } }
       p.acct = a ? a.id : null;
       if (p.month == null) p.month = h.month || null;
       if (h.acct && a && h.acct !== a.id) p.notes.push({ t: 'warn', m: `You chose ${acctById(h.acct).name}, but this file is for ${a.name} (seller ID ${p.seller}). It was put under ${a.name}.` });
