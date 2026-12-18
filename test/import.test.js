@@ -64,6 +64,9 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     // a stock list whose Total is quantity × price: the cost per unit is the price, not the total
     const lq = await pa.evaluate(() => { const csv = 'SKU,Qty,Price,Total\nK140-INFLATOR,12,22.13,265.56\nK110-BRUSH,15,12.55,188.25\nK139-INFLATOR-S,10,16.13,161.30\n'; const p = AD.ingest('LIQ-Stock.csv', new TextEncoder().encode(csv).buffer).parts[0]; return { kind: p.kind, c: p.rows && p.rows.map(r => r.cost).join() }; });
     if (lq.kind !== 'stock_cost' || lq.c !== '2213,1255,1613') fail('stock list total vs price: ' + JSON.stringify(lq)); else console.log('PASS a stock list with Qty × Price = Total uses the price per unit');
+    // a store listing / pricing tab gives selling prices, never costs
+    const sl = await pa.evaluate(() => { const csv = 'SKU,Title,Price,Total\nB240-WINDOW-HAND-WHITE-1,Window handle,58,58\nB241-X,Thing,12,12\nB242-Y,Other,9,9\n'; const r = AD.ingest('Store listing.csv', new TextEncoder().encode(csv).buffer); const p = r.parts[0]; return { kind: p.kind, n: p.count || 0 }; });
+    if (sl.n) fail('store listing read as costs: ' + JSON.stringify(sl)); else console.log('PASS a store listing (selling prices) is not used as cost');
     // an OnBuy sheet stays a marketplace sheet
     const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
     if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');
