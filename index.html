@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.21.0';
+const APPV = '3.21.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2364,7 +2364,7 @@ window.addEventListener('unhandledrejection', e => logErr(e.reason, 'promise'));
     repairOrphans(); autoMerge(); await archiveOld();
     if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
   } catch (e) { logErr(e, 'start'); }
-  render();
+  render(); window.AD_BOOTED = true;
   try { if (typeof IS_GAS !== 'undefined' && IS_GAS) gasRun('adSetState', 'diag', JSON.stringify({ v: APPV, at: new Date().toISOString(), ua: navigator.userAgent, w: innerWidth, h: innerHeight, errors: K.errors.slice(0, 10) })).catch(() => { }); } catch (e) { }
   try { syncInit(); } catch (e) { logErr(e, 'sync init'); }
   try { driveInit(); } catch (e) { logErr(e, 'drive init'); }
@@ -6698,7 +6698,8 @@ document.head.insertAdjacentHTML('beforeend', '<style>#helppop .hp-t{white-space
 /* v4 — engine API for the new screens (next/): the new screens run this page hidden in a frame and ask it for numbers.
    Read only: every function returns plain data (JSON text); nothing here changes the data. */
 window.AD_API = {
-  ready: () => typeof K !== 'undefined' && !!K.acc && typeof crData === 'function',
+  ready: () => !!window.AD_BOOTED && typeof K !== 'undefined' && !!K.acc && typeof crData === 'function',
+  stamp: () => window.AD_STAMP || 0,
   version: () => APPV,
   board: all => { const was = S.showOld; S.showOld = !!all;
     try {
@@ -6753,5 +6754,8 @@ Object.assign(window.AD_API, {
     if (x.cal) { K.prefs.cal = { files: Math.max(1, Math.min(28, +x.cal.files || 3)), review: Math.max(1, Math.min(28, +x.cal.review || 7)) }; K.prefs.cutoffDay = Math.max(1, Math.min(28, +x.cal.lock || 10)); }
     save('prefs'); changeLog('rules', 'materiality / calendar', null, JSON.stringify({ mat: K.prefs.mat, cal: K.prefs.cal, lock: K.prefs.cutoffDay }), 'changed in the new screens'); invalidate(); return JSON.stringify({ ok: true }); },
 });
+
+// v3.21.1 — the new screens ask "has anything changed?" every few seconds; every change of the data moves this stamp
+window.AD_STAMP = 1; { const _inv = invalidate; invalidate = function () { window.AD_STAMP = (window.AD_STAMP || 0) + 1; return _inv.apply(this, arguments); }; }
 </script>
 </body></html>

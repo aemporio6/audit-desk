@@ -39,7 +39,8 @@ export default function Today() {
               <List.Item actions={[<Button key="go" type={i === 0 ? 'primary' : 'default'} onClick={j.go} icon={<ArrowRightOutlined />} iconPosition="end">{j.btn}</Button>]}>
                 <List.Item.Meta avatar={<span style={{ fontSize: 22 }}>{j.icon}</span>} title={<span style={{ fontSize: 17 }}>{i + 1}. {j.title}</span>} description={<span style={{ fontSize: 15 }}>{j.text}</span>} />
               </List.Item>)} />
-              : <Empty image={<CheckCircleOutlined style={{ fontSize: 56, color: '#1c7a44' }} />} description="Nothing to do – everything is clean." />}
+              : board.accounts.length ? <Empty image={<CheckCircleOutlined style={{ fontSize: 56, color: '#1c7a44' }} />} description="Nothing to do – everything is clean." />
+                : <Empty description={<span style={{ fontSize: 16 }}>No audits yet. Bring this month's files in the classic screens (paste a Drive link or pick files) – they appear here by themselves.</span>}><Button type="primary" href="../index.html#v=home">Bring the files</Button></Empty>}
           </Card>
         </Col>
         <Col xs={24} lg={8}>
