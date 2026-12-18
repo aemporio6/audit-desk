@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.7';
+const APPV = '3.37.8';
 const READ_VER = '3.37.7'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1727,7 +1727,7 @@ async function driveSync(manual) {
         const name = f.title + (ex && !f.title.toLowerCase().endsWith(ex[1]) ? ex[1] : '');
         // a newer version of the same Drive file replaces the old one
         const old = FILES.find(x => x.driveId === f.id);
-        if (old && AD.hash(bytes) === old.id && (!DRV.ws || old.readVer === READ_VER)) { if (DRV.ws) { WS.ids.add(old.id); wsLog(f.title, 'done', 'Read before – shown here', old); } seen[f.id] = f.modifiedTime; continue; }
+        if (old && AD.hash(bytes) === old.id && old.readVer === READ_VER) { if (DRV.ws) { WS.ids.add(old.id); wsLog(f.title, 'done', 'Read before – shown here', old); } seen[f.id] = f.modifiedTime; continue; }
         if (old) { FILES.splice(FILES.indexOf(old), 1); await DB.del('files', old.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; })); }
         const file = new File([bytes], name, { type: (ex && ex[0]) || f.mimeType || 'application/octet-stream' });
         const res = await intake(file, old ? old.hint || {} : (f._root && f._root.acct ? { acct: f._root.acct } : {}), f.path);
