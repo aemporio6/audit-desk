@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.35.0';
+const APPV = '3.35.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1705,6 +1705,7 @@ async function driveSync(manual) {
     if (DRV.ws) todo.forEach(f => wsLog(f.title, 'wait', 'Waiting'));
     DRV.total = todo.length; DRV.n = 0;
     for (const f of todo) {
+      if (DRV.stop) break; // asked to stop (for example: starting again from the original folder)
       DRV.n++; DRV.msg = `Reading ${DRV.n} of ${todo.length}: ${f.title}`; if (DRV.ws) wsLog(f.title, 'run', 'Downloading and reading…'); $$('.drvmsg').forEach(n => n.textContent = DRV.msg); const bar = $('#drvbar'); if (bar) bar.style.width = Math.round(100 * DRV.n / todo.length) + '%';
       try {
         const ex = GEXPORT[f.mimeType];
@@ -6085,6 +6086,7 @@ Object.assign(window.AD_API, {
 // v3.35 — start again from the original folder: the old data is set aside (kept whole on this device and as a server version,
 // can be brought back), the accounts and teams are made again from the original folder's names, and only that folder is read.
 window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner can do this'] });
+  if (typeof DRV !== 'undefined' && DRV.busy) { DRV.stop = true; for (let i = 0; i < 600 && DRV.busy; i++) await new Promise(r => setTimeout(r, 200)); } if (typeof DRV !== 'undefined') DRV.stop = false;
   const defs = JSON.parse(defsJ), root = JSON.parse(rootJ), ts = new Date().toISOString(); const keepKeys = KEYS.filter(k => !['log', 'errors'].includes(k));
   // 1. set the old data aside, whole
   const snap = {}; keepKeys.forEach(k => snap[k] = K[k]); await DB.put('kv', 'aside_' + ts, { at: ts, K: JSON.parse(JSON.stringify(snap)), files: FILES.map(f => f.id) });
