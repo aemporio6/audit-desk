@@ -27,6 +27,8 @@ export const NEW_HELP: Record<string, [string, string, string]> = {
   'Accounts': ['Every account (shop) with its VA, team, type and VAT.', 'Change a value right in the table – it is saved at once and logged. Tick rows and press Set VA to give many shops to one VA.', 'Shops without a VA get no file reminders and no VA score.'],
   'Import': ['Brings in any file: Excel, CSV, Google Sheets, PDF, Word, pictures, zip, e-mails. Every tab and row is read.', 'Drop files or a folder, or paste Drive links. Then look at the list: change account or month, switch Use off, press OK on guesses.', 'A new layout is kept aside, never lost: map its columns once and the tool remembers it.'],
   'Group report': ['All companies and accounts of one month on one page, with company and group totals.', 'Pick the month. Click an account line to see its money lines. Read the checks across all accounts at the bottom.', 'Accounts without an audit for that month are not in the totals.'],
+  'Trends': ['Profit month by month for all accounts and the ones you pick.', 'Pick up to 5 accounts to compare. An arrow ↓ marks a month where profit fell by more than 30%.', 'A month without an audit shows –; it is not a zero.'],
+  'VA scores': ['One score out of 100 per VA, from mistakes, late files, things to check and open cases.', 'Start with the lowest score; “Work on first” says what pulls it down.', 'Shops without a VA are scored together under (no VA) – give them a VA in Accounts.'],
   'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
 };
 

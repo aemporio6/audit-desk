@@ -13,7 +13,7 @@ export const theme = (dark: boolean): ThemeConfig => ({
   },
   components: {
     Layout: { headerBg: dark ? '#17202a' : '#ffffff', siderBg: dark ? '#17202a' : '#ffffff', headerHeight: 64, headerPadding: '0 20px' },
-    Menu: { itemSelectedBg: dark ? '#1c2d44' : '#e6eefa', itemSelectedColor: dark ? '#7fb0f0' : COLORS.primary, itemHoverBg: dark ? '#1d2733' : '#f0f3f7', itemHeight: 46, iconSize: 18, itemBorderRadius: 8, itemMarginInline: 8, fontSize: 16 },
+    Menu: { itemSelectedBg: dark ? '#1c2d44' : '#e6eefa', itemSelectedColor: dark ? '#7fb0f0' : COLORS.primary, itemHoverBg: dark ? '#1d2733' : '#f0f3f7', itemHeight: 42, iconSize: 18, groupTitleColor: dark ? '#97a3b1' : '#7a8796', itemBorderRadius: 8, itemMarginInline: 8, fontSize: 16 },
     Table: { headerBg: dark ? '#1d2733' : '#f3f5f8', headerColor: dark ? '#c9d3de' : '#3d4a59', cellPaddingBlock: 12, cellPaddingInline: 14, rowHoverBg: dark ? '#1d2733' : '#f0f5fc' },
     Card: { headerFontSize: 18, paddingLG: 22 },
     Button: { fontWeight: 600 },

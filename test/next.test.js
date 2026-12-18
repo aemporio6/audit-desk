@@ -52,6 +52,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     await p.goto(base + '/next/index.html#/group'); await p.waitForSelector('text=Group total', { timeout: 30000 });
     const gr = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return [JSON.parse(A.group('')), JSON.parse(A.checks())]; });
     if (!gr[0].T || gr[0].T.profit !== classic.cells.filter(c => c.month === gr[0].month).reduce((s, c) => s + c.profit, 0)) fail('group total profit differs from the board'); if (!Array.isArray(gr[1])) fail('checks missing');
+    for (const [route, txt] of [['trends', 'Profit per month'], ['scores', 'Work on first']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector('text=' + txt, { timeout: 30000 }).catch(() => fail(route + ' screen did not show')); }
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);
