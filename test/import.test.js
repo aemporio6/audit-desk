@@ -37,6 +37,11 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
       place(rec); const r2 = { name: 'x.xlsx', path: 'MASTER/misc', hint: {}, parts: [{ kind: 'mkt_orders', shop: 'Brit Choice', sheet: 'Brit Choice', rows: [] }] }; place(r2);
       const out = { tabs, a: rec.parts.map(p => p.acct), n: K.acc.length - n0, w: r2.parts[0].waiting }; K.acc = K.acc.filter(a => a.id !== 'bfx1' && a.id !== 'aothersell'); delete K.prefs.fixedAcc; return out; });
     if (!fx.tabs || fx.a[0] !== 'bfx1' || fx.a[1] !== 'bfx1' || fx.n !== 1 || !fx.w) fail('accounts fixed from the folder: ' + JSON.stringify(fx)); else console.log('PASS accounts from the original folder: no accounts made from tab names, files go by folder');
+    // an old device's copy cannot bring back accounts set aside, nor drop a folder account
+    const gd = await pa.evaluate(async () => { const keep = K.acc.slice(); K.prefs.fixedAcc = true; K.prefs.fixedDefs = [{ code: 'BAY-902', shop: 'Gshop', client: 'G', team: 'Team G', seller: 'g-seller' }]; K.prefs.accGone = ['aoldone'];
+      K.acc = [{ id: 'aoldone', name: 'old one' }, { id: 'bbay902', name: 'wrong name', Team: 'x', code: 'BAY-902' }]; const ch = fixedGuard(); const out = { ch, ids: K.acc.map(a => a.id + ':' + a.name + ':' + a.Team) };
+      K.acc = keep; delete K.prefs.fixedAcc; delete K.prefs.fixedDefs; delete K.prefs.accGone; return out; });
+    if (!gd.ch || gd.ids.join() !== 'bbay902:Gshop:Team G') fail('folder accounts guard: ' + JSON.stringify(gd)); else console.log('PASS an old copy from another device cannot change the folder accounts');
     // B: new screens, empty data, everything dropped in the importer
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
     await p.route('https://**', r => r.abort()); await p.goto(base + '/next/index.html#/import'); await p.waitForSelector('[data-tour=drop] input[type=file]', { state: 'attached', timeout: 90000 });

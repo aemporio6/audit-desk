@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.1';
+const APPV = '3.37.3';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1688,7 +1688,7 @@ async function driveSync(manual) {
   const seen = DRV.seen;
   let found = [], newOnes = 0; const out = [];
   try {
-    for (const r of roots().filter(r => !DRV.only || r.id === DRV.only)) {
+    for (const r of roots().filter(r => (!DRV.only || r.id === DRV.only) && (!(K.prefs && K.prefs.fixedAcc) || r.ro))) { // accounts fixed from the original folder: only view-only folders are read
       // a root can be a folder or a single file (for example a Google Sheet)
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: r.id, excludeContentSnippets: true })); } catch (e) { if (e && (e.code === 'tool_error')) { r.bad = true; continue; } throw e; }
       const n0 = found.length;
@@ -1855,7 +1855,7 @@ function syncStart(fixed) {
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
         if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (k === 'acc') { reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        else { K[k] = d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -6128,6 +6128,25 @@ window.AD_API.fixedAdd = async defJ => { if ((K.prefs.viewAs || 'Owner') !== 'Ow
   let n = 0; FILES.forEach(f => { const w = f.parts.filter(p => p.waiting || !p.acct || (p.acct !== '*' && !acctById(p.acct)) || (p.placedBy === 'best guess' && !p.userSet && !K.locks[p.acct + '|' + p.month])); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: f.hint || {}, name: f.name, path: f.path }); n += w.filter(p => p.acct && !p.waiting).length; DB.put('files', f.id, f).catch(() => { }); });
   replaceWaiting(); await save('acc', 'reg'); changeLog('account', d.code, was, d.shop + ' · ' + d.team, 'from the original folder'); invalidate();
   return JSON.stringify({ ok: true, id, placed: n, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
+// read only the original folder: other Drive links are kept aside (not read); the pattern of paths to leave out can be changed
+window.AD_API.onlyRoot = async (id, skip) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); const r = roots().find(x => x.id === id); if (!r) return JSON.stringify({ ok: false, why: ['Not found'] });
+  const others = roots().filter(x => x !== r); K.prefs.rootsAside = [...(K.prefs.rootsAside || []), ...others.map(x => Object.assign({}, x, { asideAt: new Date().toISOString() }))].slice(-50);
+  r.skip = String(skip || ''); r.ro = true; K.prefs.driveRoots = [r];
+  await save('prefs'); changeLog('drive', r.name, others.length + ' other links', 'only ' + r.name + (skip ? ' (left out: ' + skip + ')' : ''), 'read only the original folder');
+  if (typeof DRV !== 'undefined' && DRV.mcp && !DRV.busy) setTimeout(() => driveSync(true), 0); return JSON.stringify({ ok: true, aside: others.map(x => x.title || x.name) }); };
+// accounts fixed from the original folder stay as they are when an older device (or an old tab) sends its copy:
+// every folder account is kept with the folder's name / team, and accounts set aside are not brought back.
+function fixedGuard() { const P = K.prefs || {}; if (!Array.isArray(P.fixedDefs)) { try { const L = JSON.parse(localStorage.getItem('ad-fixed') || 'null'); if (L && L.defs) { P.fixedAcc = true; P.fixedDefs = L.defs; P.accGone = [...new Set([...(P.accGone || []), ...(L.gone || [])])]; } } catch (e) { } } if (!P.fixedAcc || !Array.isArray(P.fixedDefs)) return false; let ch = false; const gone = new Set(P.accGone || []);
+  const before = K.acc.length; K.acc = K.acc.filter(a => !(gone.has(a.id) && !a.code)); if (K.acc.length !== before) ch = true;
+  P.fixedDefs.forEach(d => { const id = 'b' + d.code.toLowerCase().replace(/[^a-z0-9]/g, ''); let a = acctById(id); if (!a) { a = { id, Platform: 'eBay', Site: ['UK (£)'], type: 'Dropship', vat: 'Not VAT registered', cf: {}, aliases: [] }; K.acc.push(a); ch = true; }
+    const want = { name: d.shop, Team: d.team, Company: d.client || '', code: d.code }; Object.keys(want).forEach(k => { if (a[k] !== want[k]) { a[k] = want[k]; ch = true; } }); if (d.seller && !a.seller) { a.seller = d.seller; ch = true; }
+    const al = [...new Set([...(a.aliases || []), d.code, d.shop, d.client, d.seller, ...(d.folders || [])].filter(Boolean))]; if (al.length !== (a.aliases || []).length) { a.aliases = al; ch = true; } a.isNew = false; });
+  if (ch) DB.put('kv', 'acc', K.acc).catch(() => { }); return ch; }
+window.AD_API.fixedDefs = async (defsJ, goneJ) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); K.prefs.fixedAcc = true; K.prefs.fixedDefs = JSON.parse(defsJ);
+  const gone = JSON.parse(goneJ || '[]').concat(K.acc.filter(a => !a.code).map(a => a.id)); K.prefs.accGone = [...new Set([...(K.prefs.accGone || []), ...gone])];
+  try { localStorage.setItem('ad-fixed', JSON.stringify({ defs: K.prefs.fixedDefs, gone: K.prefs.accGone })); } catch (e) { }
+  const ch = fixedGuard(); const n = repairOrphans(); let m = 0; FILES.forEach(f => { const w = f.parts.filter(p => p.waiting || !p.acct || (p.acct !== '*' && !acctById(p.acct)) || (p.placedBy === 'best guess' && !p.userSet && !K.locks[p.acct + '|' + p.month])); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: f.hint || {}, name: f.name, path: f.path }); m += w.filter(p => p.acct && !p.waiting).length; DB.put('files', f.id, f).catch(() => { }); });
+  replaceWaiting(); await save('acc', 'prefs'); invalidate(); return JSON.stringify({ ok: true, changed: ch, accounts: K.acc.map(a => a.name), placed: n + m, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
