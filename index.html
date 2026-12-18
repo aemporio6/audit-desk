@@ -209,10 +209,11 @@ html.phone .top{padding:8px 10px}
 <noscript>Please turn on JavaScript to use Audit Desk.</noscript>
 <script src="lib/xlsx.full.min.js"></script>
 <script src="lib/engine.js"></script>
+<script>/* your own address opens the new screens (the classic page stays reachable with ?classic=1, the engine with ?engine=1) */ try { if (location.hostname === 'audit.moreorderz.com' && !/[?&](engine|classic)=/.test(location.search) && /\/(index\.html)?$/.test(location.pathname)) location.replace('next/' + location.hash); } catch (e) { }</script>
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.38.7';
+const APPV = '3.38.8';
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

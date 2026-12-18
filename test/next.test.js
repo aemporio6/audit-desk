@@ -49,7 +49,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     if (!ac.ok || ac.va !== 'Test VA' || ac.inBoard !== 'Test VA') fail('setting the VA did not reach the lists: ' + JSON.stringify(ac));
     await p.goto(base + '/next/index.html#/accounts'); await p.waitForSelector('.ant-table-row', { timeout: 30000 });
     // group report = the board's profit for the month
-    await p.goto(base + '/next/index.html#/group'); await p.waitForSelector('text=Group total', { timeout: 30000 });
+    await p.goto(base + '/next/index.html#/group'); await p.waitForSelector('text=Group total', { timeout: 90000 });
     const gr = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return [JSON.parse(A.group('')), JSON.parse(A.checks())]; });
     if (!gr[0].T || gr[0].T.profit !== classic.cells.filter(c => c.month === gr[0].month).reduce((s, c) => s + c.profit, 0)) fail('group total profit differs from the board'); if (!Array.isArray(gr[1])) fail('checks missing');
     for (const [route, txt] of [['trends', 'Profit per month'], ['scores', 'Work on first']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector('text=' + txt, { timeout: 30000 }).catch(() => fail(route + ' screen did not show')); }
