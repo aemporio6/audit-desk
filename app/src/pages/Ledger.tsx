@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Col, Progress, Row, Statistic, Table, Tag, Tooltip, Typography, Result } from 'antd';
 import { CheckCircleFilled, CloseCircleFilled, DownloadOutlined, ExportOutlined } from '@ant-design/icons';
 import { useParams } from 'react-router-dom';
-import { getLedger, getChecklist, type Checklist, money, monthName, classicUrl, type Ledger, type LedgerLine } from '../engine/bridge';
+import { getLedger, getChecklist, getBridge, type Checklist, type Bridge, money, monthName, classicUrl, type Ledger, type LedgerLine } from '../engine/bridge';
 import { useData } from '../engine/data';
 import { Page, StatusTag } from './common';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
 import { HelpDot } from '../ui/guide';
+import { Waterfall } from '../ui/Waterfall';
 
 const KIND: Record<string, string> = { sale: 'Sale', fee: 'Fee', refund: 'Refund', cost: 'Cost of goods', payout: 'Payout', hold: 'Held', vat: 'VAT', adj: 'Adjustment', suprefund: 'Supplier refund', ship: 'Shipping', ads: 'Ads' };
 const kindName = (k: string) => KIND[k] ?? k.charAt(0).toUpperCase() + k.slice(1);
@@ -14,8 +15,8 @@ const kindName = (k: string) => KIND[k] ?? k.charAt(0).toUpperCase() + k.slice(1
 export default function LedgerPage() {
   const { acct = '', month = '' } = useParams(); const { board } = useData();
   const [G, setG] = useState<Ledger | null | undefined>(undefined); const f = useFilters(['t', 'file']);
-  const [CL, setCL] = useState<Checklist | null>(null);
-  useEffect(() => { setG(undefined); getLedger(acct, month).then(setG).catch(() => setG(null)); getChecklist(acct, month).then(setCL).catch(() => setCL(null)); }, [acct, month, board?.at]);
+  const [CL, setCL] = useState<Checklist | null>(null); const [BR, setBR] = useState<Bridge | null>(null);
+  useEffect(() => { setG(undefined); getLedger(acct, month).then(setG).catch(() => setG(null)); getChecklist(acct, month).then(setCL).catch(() => setCL(null)); getBridge(acct, month).then(setBR).catch(() => setBR(null)); }, [acct, month, board?.at]);
   const a = board?.accounts.find(x => x.id === acct); const c = board?.cells.find(x => x.acct === acct && x.month === month);
   const title = `${a?.name ?? acct} · ${month ? monthName(month) : ''}`;
   if (G === null) return <Page title={title} help="Money lines"><Result status="info" title="No money lines for this month yet" subTitle="The main report of this month is not read yet, or the month cannot be audited." extra={<Button type="primary" href={classicUrl(`v=audit&a=${encodeURIComponent(acct)}&m=${month}`)}>Open it in the classic screen</Button>} /></Page>;
@@ -35,6 +36,7 @@ export default function LedgerPage() {
         {CL && <Card style={{ marginBottom: 16 }} title={<span>Close checklist<HelpDot k="Close checklist" /></span>} extra={<Progress percent={CL.pct} size="small" style={{ width: 160, margin: 0 }} />}>
           <Row gutter={[12, 8]}>{CL.steps.map((x, i) => <Col xs={24} md={12} key={x.k}><span style={{ fontSize: 16 }}>{x.ok ? <CheckCircleFilled style={{ color: '#1c7a44' }} /> : <CloseCircleFilled style={{ color: '#b4271f' }} />} <b>{i + 1}. {x.t}</b></span>{!x.ok && x.how ? <div style={{ marginLeft: 22, color: '#5b6877' }}>{x.how}</div> : null}</Col>)}</Row>
         </Card>}
+        {BR && <Card style={{ marginBottom: 16 }} title={<span>From profit to money in the bank<HelpDot k="From profit to money in the bank" /></span>} extra={BR.check ? <Tag color="success">adds up</Tag> : <Tag color="error">does not add up</Tag>}><Waterfall b={BR} /></Card>}
         <Card style={{ marginBottom: 16 }} title={<span>Proof checks<HelpDot k="Proof checks" /></span>}>
           {G.ok ? <Alert type="success" showIcon message="Every pound is explained: the lines add up to the audit numbers." /> : <Alert type="error" showIcon message="The lines do not add up to the audit – see the red check." />}
           <Table size="small" style={{ marginTop: 12 }} pagination={false} rowKey="name" dataSource={G.checks} columns={[

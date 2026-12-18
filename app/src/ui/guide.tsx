@@ -31,6 +31,7 @@ export const NEW_HELP: Record<string, [string, string, string]> = {
   'VA scores': ['One score out of 100 per VA, from mistakes, late files, things to check and open cases.', 'Start with the lowest score; “Work on first” says what pulls it down.', 'Shops without a VA are scored together under (no VA) – give them a VA in Accounts.'],
   'Fix it for me': ['Orders without a cost, each with the most likely answer and how sure the tool is.', 'Press Use it (or Use all 90%+ sure). The audit is worked out again at once. Undo or Take back any time.', 'A red suggested cost is higher than the sale – look before you use it.'],
   'Settings': ['Every connection and safety item at a glance: green works, red needs you.', 'Press Open or Sign in on a red line – it takes you to the exact place.', 'Google sign-in is needed for Drive files and the server copy.'],
+  'From profit to money in the bank': ['Why the profit is not the same as the money paid to the bank this month.', 'Read top to bottom: profit, plus cost of goods (paid on the card), equals eBay money; then money moved between months and held, equals payouts.', '“Not explained” should be £0.00 – if not, a file of the month is missing.'],
   'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
 };
 

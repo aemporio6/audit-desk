@@ -58,6 +58,9 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     const fx = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; const F = JSON.parse(A.fixes()); if (!F.list.length) return { n: 0 }; const x = F.list[0]; const tot = () => JSON.parse(A.board(true)).cells.reduce((s, c) => s + c.profit, 0); const p0 = tot();
       A.fixUse(x.order, x.cost, x.ae, x.why); const p1 = tot(); A.fixUndo(x.order); const p2 = tot(); return { n: F.list.length, p0, p1, p2 }; });
     if (fx.n && (fx.p1 === fx.p0 || fx.p2 !== fx.p0)) fail('fix it for me does not change / take back the audit: ' + JSON.stringify(fx));
+    // profit → bank bridge adds up on every account-month
+    const brs = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return JSON.parse(A.board(true)).cells.map(c => JSON.parse(A.bridge(c.acct, c.month))).filter(Boolean).map(b => b.check); });
+    if (!brs.length || !brs.every(Boolean)) fail('profit → bank bridge does not add up: ' + JSON.stringify(brs));
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     for (const r of ['', 'settings', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules']) { await q.goto(base + '/next/index.html#/' + r); await q.waitForTimeout(r ? 700 : 1500); const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail(`phone page /${r} scrolls sideways: ${sw}`); }

@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.29.0';
+const APPV = '3.30.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5995,5 +5995,12 @@ async function jFlush() { if (JQ.busy) return; const L = JQ.get(); if (!L.length
   catch (e) { if (!/journal|404|not_found/i.test(String(e.code || e.message))) logErr(e, 'journal'); } finally { JQ.busy = false; } }
 setInterval(() => { try { jFlush(); } catch (e) { } }, 60000);
 window.AD_API.journalWaiting = () => JQ.get().length;
+
+// v3.30 — why profit is not the money in the bank: profit → eBay money of the month → payouts to the bank, step by step
+window.AD_API.bridge = (acct, m) => { const A = getAudit(acct, m); if (!A || !A.cash || !A.sums) return 'null'; const c = A.cash, R = v => Math.round(v || 0);
+  const steps = [['Profit of the month', R(A.profit), 'total'], ['Cost of goods (paid on the card, not by eBay)', R(A.cogs), 'step'], ['Supplier refunds (came back on the card)', -R(A.supplierRefunds), 'step'], ['eBay money of the month (after fees and refunds)', R(c.net), 'total'],
+    ['Earlier money paid out this month', R(c.opening), 'step'], ['Money on hold', R(c.holds), 'step'], ['Paid out next month', -R(c.later), 'step'], ['Not paid out yet', -R(c.held), 'step'], ['Not explained', -R(c.diff), 'step'], ['Paid out to the bank', R(c.payouts), 'total']];
+  const check = R(A.profit) + R(A.cogs) - R(A.supplierRefunds) === R(c.net) && R(c.opening) + R(c.net) + R(c.holds) - R(c.later) - R(c.held) - R(c.diff) === R(c.payouts);
+  return JSON.stringify({ steps: steps.map(([t, v, k]) => ({ t, v, k })), check, nPayouts: c.nPayouts || 0 }); };
 </script>
 </body></html>
