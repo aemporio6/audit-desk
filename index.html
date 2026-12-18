@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.38.10";
+const APPV = "3.38.11";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -539,7 +539,7 @@ function describe(rec) {
   return M;
 }
 // accounts fixed from the original folder: files from anywhere else (old Drive links, e-mail links) are kept but not used
-const outsideFixed = f => { const P = K.prefs || {}; if (!P.fixedAcc || !f.driveId || f.handUp) return false; /* files added by hand always count */ const R = (P.driveRoots || []).filter(r => r.ro).map(r => r.title || r.name).filter(Boolean); if (!R.length) return false; const p = String(f.path || ''); if (R.some(n => p === n || p.startsWith(n + '/'))) return false; return !f.parts.some(q => (q.acct && q.acct !== '*' && acctById(q.acct)) || ['ae_orders', 'ae_refunds', 'statement', 'stmt_image', 'ebay_txn', 'ebay_orders'].includes(q.kind)); };
+const outsideFixed = f => { const P = K.prefs || {}; if (!P.fixedAcc || !f.driveId || f.handUp) return false; /* files added by hand always count */ if ((P.driveRoots || []).some(r => r.id === f.driveId)) return false; /* a file shared by link counts */ const R = (P.driveRoots || []).filter(r => r.ro).map(r => r.title || r.name).filter(Boolean); if (!R.length) return false; const p = String(f.path || ''); if (R.some(n => p === n || p.startsWith(n + '/'))) return false; return !f.parts.some(q => (q.acct && q.acct !== '*' && acctById(q.acct)) || ['ae_orders', 'ae_refunds', 'statement', 'stmt_image', 'ebay_txn', 'ebay_orders'].includes(q.kind)); };
 const activeParts = kind => FILES.filter(f => f.status !== 'ignored' && !outsideFixed(f)).flatMap(f => f.parts.map(p => Object.assign(p, { _file: f }))).filter(p => (!kind || p.kind === kind) && !p.ignored);
 
 // ---------- audits ----------
@@ -1701,7 +1701,7 @@ async function driveSync(manual) {
   const seen = DRV.seen;
   let found = [], newOnes = 0; const out = [];
   try {
-    for (const r of roots().filter(r => (!DRV.only || r.id === DRV.only) && (!(K.prefs && K.prefs.fixedAcc) || r.ro))) { // accounts fixed from the original folder: only view-only folders are read
+    for (const r of roots().filter(r => (!DRV.only || r.id === DRV.only) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
       // a root can be a folder or a single file (for example a Google Sheet)
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: r.id, excludeContentSnippets: true })); } catch (e) { if (e && (e.code === 'tool_error')) { r.bad = true; continue; } throw e; }
       const n0 = found.length;
@@ -1748,7 +1748,7 @@ async function driveSync(manual) {
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
-    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId)); for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
+    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId)); /* a file that is itself a link root is never removed */ for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
     K.prefs.driveLast = new Date().toISOString(); K.prefs.driveFound = found.length;
     await DB.put('kv', 'driveSeen', seen).catch(() => { }); await save('prefs'); invalidate();
     if (out.length) S.results = out.concat(S.results).slice(0, 40);
@@ -3406,7 +3406,7 @@ async function linkImport() {
     let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
     if (!meta || !meta.id) { DRV.linkOut.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
     let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); }
-    r.name = meta.title || r.name; r.fromLink = true; if (label) r.from = label; r.added = r.added || new Date().toISOString(); r.bad = false;
+    r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (label) r.from = label; r.added = r.added || new Date().toISOString(); r.bad = false;
     await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; }
     DRV.linkOut.push({ what: (meta.title || 'Drive link') + (label ? ' (' + label + ')' : ''), msg: DRV.msg });
   }
@@ -3620,7 +3620,7 @@ async function linkGo(text, hint, label) {
       let meta = null, er = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { er = e; }
       if (!meta || !meta.id) { const k = er ? lnErr(er) : 'denied'; out.push({ name: l.slice(0, 70), msgs: [{ t: 'bad', m: k === 'not_found' ? 'Google says this file does not exist (or the link is cut short). Copy the full link again.' : `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'} (view is enough). The link is kept; press “Refresh” after that.` }] }); pendLinks([{ l, hint, label }]); continue; }
       let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); }
-      r.name = meta.title || r.name; r.fromLink = true; if (label) r.from = label; if (hint.acct) r.acct = hint.acct; if (hint.month) r.month = hint.month; r.added = r.added || new Date().toISOString(); r.bad = false;
+      r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (label) r.from = label; if (hint.acct) r.acct = hint.acct; if (hint.month) r.month = hint.month; r.added = r.added || new Date().toISOString(); r.bad = false;
       await save('prefs'); DRV.only = id; DRV.hintMonth = hint.month || null; const before = S.results.length;
       try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; }
       const got = S.results.length - before;
@@ -5960,7 +5960,7 @@ Object.assign(window.AD_API, {
     for (const l of links) { const id = driveId(l); if (!id) { out.push({ what: l.slice(0, 60), err: 'Not a Google Drive link. For Dropbox, OneDrive or WeTransfer: download the file and drop it here.' }); continue; }
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
       if (!meta || !meta.id) { out.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
-      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
+      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.ro = true; // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
       await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; } out.push({ what: meta.title || 'Drive link', msg: String(DRV.msg || '').replace(/<[^>]+>/g, '') }); }
     invalidate(); return JSON.stringify({ out }); },
   files: () => JSON.stringify({ kinds: Object.entries(KIND_LABEL).map(([k, l]) => ({ k, l })), accounts: K.acc.map(a => ({ id: a.id, name: a.name || a.id })),
