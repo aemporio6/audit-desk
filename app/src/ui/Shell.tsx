@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, Tag, type TourProps, type MenuProps } from 'antd';
+import { Alert, Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, Tag, type TourProps, type MenuProps } from 'antd';
 import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
@@ -133,6 +133,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </Header>
         <Content style={{ padding: phone ? 14 : 28, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
           {t && t.bad > 0 && sel !== '/todo' && <div role="status" style={{ marginBottom: 16 }} />}
+          {(() => { try { const w = (document.querySelector('iframe[title="Audit engine"]') as HTMLIFrameElement | null)?.contentWindow as unknown as { AD_API?: { readOnly?: () => boolean } } | null; return !!w?.AD_API?.readOnly?.(); } catch { return false; } })() && <Alert type="warning" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="Audit Desk is already open in another tab" description="This tab only shows the numbers and saves nothing, so an old copy can never overwrite your work. Work in the other tab, or close it and press Reload here." action={<Button onClick={() => window.location.reload()}>Reload</Button>} />}
           {children}
           <div style={{ height: 70 }} />
         </Content>

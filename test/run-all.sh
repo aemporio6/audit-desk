@@ -14,6 +14,7 @@ step "Server API (Hostinger)" test/api.test.sh
 step "Backup keep rule" php test/backup-keep.test.php
 step "Server copy and connections in the tool" node test/server-ui.test.js
 step "New audit page" node test/ws.test.js
+step "two tabs: only one saves" node test/tabs.test.js
 step "new screens build (TypeScript check)" bash -c "cd app && npx tsc -b && npx vite build --logLevel error"
 step "new screens show the engine's numbers" node test/next.test.js
 step "importer takes anything (zip, Word, picture, unknown) = same audit" node test/import.test.js

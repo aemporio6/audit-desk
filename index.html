@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.38.12";
+const APPV = "3.39.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -248,6 +248,7 @@ const DB = {
     });
   },
   tx(store, mode, fn) {
+    if (RO.on && mode === 'readwrite') return Promise.resolve(); /* another tab of the tool is the one that saves */
     return new Promise((res, rej) => {
       if (!DB.db) return res(DB.mem(store, mode, fn));
       try { const t = DB.db.transaction(store, mode); const s = t.objectStore(store); const out = fn(s); t.oncomplete = () => res(out && typeof out === 'object' && 'result' in out ? out.result : out); t.onerror = () => rej(t.error); } catch (e) { rej(e); }
@@ -261,6 +262,9 @@ const DB = {
   all: s => DB.tx(s, 'readonly', st => st.getAll()),
 };
 const persisted = { ok: false };
+/* v3.39 — only one tab writes the data. A second tab of the tool only shows, so an old copy in it can never overwrite newer work */
+const RO = { on: false };
+async function writerLock() { try { if (!navigator.locks || !navigator.locks.request) return; const got = await new Promise(res => { navigator.locks.request('audit-desk-writer', { ifAvailable: true }, lock => { if (!lock) { res(false); return; } res(true); return new Promise(() => { }); }).catch(() => res(true)); }); RO.on = !got; } catch (e) { } }
 
 // ---------- register (single source for every dropdown, filter and form) ----------
 const DEFAULT_REG = {
@@ -288,6 +292,7 @@ const DEFAULT_ACC = [
 const K = { reg: null, acc: null, fields: [], iss: {}, stockIn: [], locks: {}, log: [], shots: {}, views: [], history: {}, prefs: { owner: 'Muhammad Aashiq (Owner)', role: 'Owner', viewAs: 'Owner' }, errors: [], expenses: [], skips: {}, removedSellers: [], offRefunds: {}, returns: {}, people: {}, matches: {}, conflicts: [] };
 const KEYS = Object.keys(K);
 async function loadAll() {
+  if (!/[?&]test=1/.test(location.search)) await writerLock();
   persisted.ok = await DB.open();
   for (const k of KEYS) { const v = await DB.get('kv', k).catch(() => undefined); if (v !== undefined) K[k] = v; }
   if (!K.reg) K.reg = JSON.parse(JSON.stringify(DEFAULT_REG));
@@ -1491,7 +1496,7 @@ window.addEventListener('unhandledrejection', e => logErr(e.reason, 'promise'));
     repairOrphans(); autoMerge(); await archiveOld();
     if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
   } catch (e) { logErr(e, 'start'); }
-  render(); window.AD_BOOTED = true;
+  render(); window.AD_BOOTED = true; if (RO.on) toast('Audit Desk is already open in another tab. This tab only shows the numbers; work in the other tab, or close it and reload this one.');
   try { if (typeof IS_GAS !== 'undefined' && IS_GAS) gasRun('adSetState', 'diag', JSON.stringify({ v: APPV, at: new Date().toISOString(), ua: navigator.userAgent, w: innerWidth, h: innerHeight, errors: K.errors.slice(0, 10) })).catch(() => { }); } catch (e) { }
   try { syncInit(); } catch (e) { logErr(e, 'sync init'); }
   try { driveInit(); } catch (e) { logErr(e, 'drive init'); }
@@ -1695,6 +1700,7 @@ async function walkDrive(id, path, acc, depth) {
 const GEXPORT_ = { 'application/vnd.google-apps.spreadsheet': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'], 'application/vnd.google-apps.document': ['text/plain', '.txt'] };
 const GEXPORT = new Proxy({}, { get: (t, k) => GEXPORT_[k] ? GEXPORT_[k].slice() : undefined });
 async function driveSync(manual) {
+  if (RO.on) return;
   if (!DRV.mcp) return;
   if (DRV.busy) { if (manual) toast(DRV.msg || 'Already reading Google Drive…'); return; }
   DRV.busy = true; DRV.err = null; DRV.msg = 'Looking in Google Drive…'; safeRender();
@@ -1833,18 +1839,20 @@ const SYNC_KEYS = KEYS.filter(k => k !== 'errors');
 SYNC.dev = 'd' + uid(); SYNC.dirty = {}; SYNC.base = {};
 const syncLabel = () => ({ off: '', wait: 'Connecting devices…', ok: '✓ Same on all your devices', saving: 'Saving to all devices…', offline: 'Offline: saved here, sends when back online', retry: 'Could not send to other devices yet: trying again in a minute', big: 'Too much data to share in one piece: press “Copy error for Claude” in Settings', error: 'Device sync paused: close and open the link again' })[SYNC.state] || '';
 function setSync(s) { if (SYNC.state === s) return; SYNC.state = s; const el = document.getElementById('syncline'); if (el) el.textContent = syncLabel(); }
+const LOCAL_PREFS = ['ocrc', 'nightFiles', 'seen']; /* caches of this device only: never shared (they made prefs too big to share) */
+const syncView = k => { if (k === 'log') return K.log.slice(0, 200); if (k === 'prefs') { const o = Object.assign({}, K.prefs); LOCAL_PREFS.forEach(x => delete o[x]); return o; } return K[k]; };
 function syncPush(keys) {
-  if (!SYNC.db) return;
+  if (!SYNC.db || RO.on) return;
   keys.filter(k => SYNC_KEYS.includes(k)).forEach(k => { SYNC.dirty[k] = true; clearTimeout(SYNC.timers[k]); SYNC.timers[k] = setTimeout(() => syncWrite(k), 700); });
 }
 async function syncWrite(k) {
   if (SYNC.busy[k]) { SYNC.again[k] = true; return; }
   SYNC.busy[k] = true; setSync('saving');
   try {
-    let data = K[k]; if (k === 'log') data = K.log.slice(0, 200);
+    let data = syncView(k);
     const body = { data, at: Date.now(), dev: SYNC.dev };
     if (JSON.stringify(body).length > 250000) { if (k === 'log') body.data = K.log.slice(0, 50); else throw Object.assign(new Error(k + ' is too big to share'), { code: 'too_big' }); }
-    const sent = JSON.stringify(body.data); await SYNC.db.doc('state/' + k).set(body); SYNC.base[k] = JSON.parse(sent); if (JSON.stringify(k === 'log' ? K.log.slice(0, 200) : K[k]) === sent) SYNC.dirty[k] = false; setSync('ok');
+    const sent = JSON.stringify(body.data); await SYNC.db.doc('state/' + k).set(body); SYNC.base[k] = JSON.parse(sent); if (JSON.stringify(syncView(k)) === sent) SYNC.dirty[k] = false; setSync('ok');
   } catch (e) { logErr(e, 'sync ' + k); SYNC.dirty[k] = true; if (e && e.code === 'too_big') { setSync('big'); } else { setSync(e && e.code === 'unavailable' ? 'offline' : 'retry'); setTimeout(() => syncWrite(k), 60000); } }
   SYNC.busy[k] = false; if (SYNC.again[k]) { SYNC.again[k] = false; syncWrite(k); }
 }
@@ -1865,11 +1873,12 @@ function syncStart(fixed) {
         const first = !SYNC.got.has(k); SYNC.got.add(k);
         if (!snap.exists) { if (first && K[k] !== undefined) syncWrite(k); return; } // this device has the first copy: share it
         const d = snap.data(); if (!d || d.dev === SYNC.dev) return;
-        if (JSON.stringify(d.data) === JSON.stringify(k === 'log' ? K.log.slice(0, 200) : K[k])) { SYNC.base[k] = d.data; return; }
+        if (JSON.stringify(d.data) === JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; return; }
+        const keepLocal = k === 'prefs' ? Object.fromEntries(LOCAL_PREFS.filter(x => K.prefs && K.prefs[x] !== undefined).map(x => [x, K.prefs[x]])) : null;
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
-        if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], k === 'prefs' ? syncView(k) : K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
+        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -4957,7 +4966,7 @@ async function srvFetch(path, opt = {}) {
 }
 const srvCounts = all => { const inner = v => v && typeof v === 'object' && !Array.isArray(v) && 'data' in v && Object.keys(v).length <= 4 ? v.data : v; const n = v => Array.isArray(v) || (v && typeof v === 'object') ? Object.keys(v).length : v == null ? 0 : 1; const o = {}; Object.keys(all || {}).forEach(k => { o[k] = n(inner(all[k])); }); if (all && 'acc' in all) o.accounts = n(inner(all.acc)); if (all && 'locks' in all) o.locked_months = n(inner(all.locks)); return o; };
 async function srvMirror(note) {
-  if (!srvOwner() || SRV.busy) return; SRV.busy = true;
+  if (!srvOwner() || SRV.busy || RO.on) return; SRV.busy = true;
   try {
     const all = await GWDB.readOnly(); const enc = !!(ENC.on && ENC.key);
     const r = await srvFetch('/state', { method: 'PUT', body: JSON.stringify(enc ? { data: await encWrap(all), encrypted: true, note } : { data: all, note }) });
@@ -6201,6 +6210,7 @@ window.AD_API.replaceParts = ids => { if ((K.prefs.viewAs || 'Owner') !== 'Owner
   replaceWaiting(); invalidate(); return JSON.stringify({ ok: true, placedAgain: n }); };
 // private tabs or columns kept by an older version (before v3.36) are removed from what is stored
 setTimeout(() => { try { let n = 0; FILES.forEach(f => { const c = privClean(f); if (c) { n += c; DB.put('files', f.id, f).catch(() => { }); } }); if (n) { log(`Private data removed from ${n} kept places`); invalidate(); } } catch (e) { logErr(e, 'private clean'); } }, 8000);
+window.AD_API.readOnly = () => RO.on;
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
 // v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
