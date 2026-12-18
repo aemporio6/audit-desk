@@ -39,6 +39,13 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     const B0 = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.board(false))); const tf = F.files.find(f => f.parts.some(q => q.kind === 'ebay_txn' && q.month === B0.months[B0.months.length - 1])); const fid = tf.id, pi = tf.parts.find(q => q.kind === 'ebay_txn' && q.month === B0.months[B0.months.length - 1]).i;
     const off = await p.evaluate(async ([id, i]) => { const A = document.querySelector('iframe').contentWindow.AD_API; await A.setPart(id, i, JSON.stringify({ use: false })); const t1 = JSON.parse(A.board(false)).totals.profit; await A.setPart(id, i, JSON.stringify({ use: true })); const t2 = JSON.parse(A.board(false)).totals.profit; return [t1, t2]; }, [fid, pi]);
     if (off[0] === want.profit || off[1] !== want.profit) fail('Use off/on does not change the audit: ' + off); else console.log('PASS Use off leaves it out, Use on brings it back');
+    // a new layout: kept aside, mapped once from the new screen, then read
+    const csv = 'Some bank export\nWhen,Money moved,What happened\n2026-10-03,39.74,EBAY PAYOUT\n2026-10-05,-12.50,ALIEXPRESS\n';
+    const mp = await p.evaluate(async c => { const A = document.querySelector('iframe').contentWindow.AD_API; const r = JSON.parse(await A.importFile('odd bank.csv', new TextEncoder().encode(c).buffer, ''));
+      const F = JSON.parse(A.files()); const f = F.files.find(x => x.name === 'odd bank.csv'); const pt = f.parts[0]; const info = JSON.parse(A.mapInfo(f.id, 0)); if (!info) return { state: pt.state, info: null };
+      const g = JSON.parse(A.guessMap(f.id, 0, 'statement', info.hrow)); const a = JSON.parse(await A.applyMapping(f.id, 0, 'statement', info.hrow, JSON.stringify(g)));
+      const F2 = JSON.parse(A.files()); return { state: pt.state, hrow: info.hrow, guess: g, applied: a, after: F2.files.find(x => x.name === 'odd bank.csv').parts[0] }; }, csv);
+    if (!mp.applied || !mp.applied.ok || mp.applied.count !== 2 || mp.after.kind !== 'statement') fail('mapping a new layout failed: ' + JSON.stringify(mp).slice(0, 400)); else console.log('PASS new layout kept aside, mapped (guessed columns), read: ' + mp.applied.count + ' rows');
     await p.click('text=All files in the tool'); await p.waitForSelector('.ant-table-row');
     if (errs.length) fail('page errors: ' + errs.slice(0, 3).join(' | '));
   } catch (e) { fail(e.message); } finally { await b.close(); srv.close(); fs.rmSync(tmp, { recursive: true, force: true }); }

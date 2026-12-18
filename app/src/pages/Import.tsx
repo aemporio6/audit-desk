@@ -3,9 +3,10 @@ import { Alert, Button, Card, Col, Input, List, Popconfirm, Progress, Row, Selec
 import { InboxOutlined, FolderOpenOutlined, LinkOutlined, CheckCircleFilled, WarningFilled, InfoCircleFilled, DeleteOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../engine/data';
-import { importFile, importLinks, getFiles, setPart, removeFile, monthName, classicUrl, type FilesData, type FileRec, type FilePart, type ImportResult } from '../engine/bridge';
+import { importFile, importLinks, getFiles, setPart, removeFile, monthName, type FilesData, type FileRec, type FilePart, type ImportResult } from '../engine/bridge';
 import { Page } from './common';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
+import { MapDrawer } from '../ui/MapDrawer';
 
 // The importer: takes ANY file – Excel, CSV, Google Sheets, PDF, Word, pictures and screenshots, zip, saved e-mails, JSON –
 // reads every tab and every row, says what each part is and where it went, and leaves every decision with you.
@@ -27,6 +28,7 @@ type Row = FilePart & { file: FileRec; rk: string };
 export default function Import() {
   const { reload, board } = useData(); const nav = useNavigate(); const f = useFilters(['state', 'kind', 'acct', 'fmonth']);
   const [queue, setQueue] = useState<Q[]>([]); const [links, setLinks] = useState(''); const [linkBusy, setLinkBusy] = useState(false); const [linkOut, setLinkOut] = useState<{ what: string; err?: string; msg?: string }[] | null>(null);
+  const [mapT, setMapT] = useState<{ fid: string; i: number } | null>(null);
   const [D, setD] = useState<FilesData | null>(null); const [tab, setTab] = useState('all'); const busy = useRef(false); const pending = useRef<{ f: File; path: string; key: string }[]>([]);
   const load = () => getFiles().then(setD).catch(() => setD(null));
   useEffect(() => { load(); }, [board?.at]);
@@ -102,12 +104,14 @@ export default function Import() {
             { title: 'Use', key: 'u', width: 80, render: (_, r) => <Tooltip title={r.state === 'ignored' ? 'Off: not counted. Switch on to count it.' : 'On: counted in the audit. Switch off to leave it out (it stays in the list).'}><Switch checked={r.state !== 'ignored'} onChange={v => change(r, { use: v })} aria-label="Use this part" /></Tooltip> },
             { title: '', key: 'x', width: 190, render: (_, r) => <Space>
               {r.state === 'check' && <Button size="small" type="primary" onClick={() => change(r, { ok: true })}>OK</Button>}
-              {r.state === 'aside' && <Button size="small" type="primary" href={classicUrl('v=aside')}>Map columns</Button>}
+              {(r.state === 'aside' || r.kind === 'unknown') ? <Button size="small" type="primary" onClick={() => setMapT({ fid: r.file.id, i: r.i })}>Map columns</Button>
+                : r.raw ? <Tooltip title="Read this tab another way: choose what it is and which column holds what"><Button size="small" onClick={() => setMapT({ fid: r.file.id, i: r.i })}>Read differently</Button></Tooltip> : null}
               {r.state === 'used' && r.acct && r.acct !== '*' && r.month && <Button size="small" icon={<ArrowRightOutlined />} onClick={() => nav(`/audit/${encodeURIComponent(r.acct)}/${r.month}`)} />}
               {r.i === 0 && <Popconfirm title="Remove this file from the tool?" description="Its numbers leave the audits. You can bring it again any time." okText="Remove" onConfirm={async () => { await removeFile(r.file.id); message.success('Removed.'); load(); reload(); }}><Button size="small" danger icon={<DeleteOutlined />} aria-label="Remove file" /></Popconfirm>}
             </Space> },
           ]} />
       </Card>
+      <MapDrawer target={mapT} onClose={() => setMapT(null)} onDone={() => { load(); reload(); }} />
     </Page>
   );
 }

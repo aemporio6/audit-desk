@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.24.0';
+const APPV = '3.24.1';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6828,7 +6828,7 @@ Object.assign(window.AD_API, {
     invalidate(); return JSON.stringify({ out }); },
   files: () => JSON.stringify({ kinds: Object.entries(KIND_LABEL).map(([k, l]) => ({ k, l })), accounts: K.acc.map(a => ({ id: a.id, name: a.name || a.id })),
     files: FILES.filter(f => !f._hist).map(f => ({ id: f.id, name: f.name, path: f.path || '', added: f.added || f.at || '', size: f.size || 0, status: f.status || 'ok',
-      parts: (f.parts || []).map((p, i) => ({ i, kind: p.kind, label: KIND_LABEL[p.kind] || p.label || p.kind, sheet: p.sheet || '', acct: p.acct || '', month: p.month || '', count: p.count || (p.rows ? p.rows.length : p.lines ? p.lines.length : 0), placedBy: p.placedBy || '', state: partState(p), notes: (p.notes || []).map(n => String(n.m || n).replace(/<[^>]+>/g, '')).slice(0, 5) })) })) }),
+      parts: (f.parts || []).map((p, i) => ({ i, kind: p.kind, label: KIND_LABEL[p.kind] || p.label || p.kind, sheet: p.sheet || '', acct: p.acct || '', month: p.month || '', count: p.count || (p.rows ? p.rows.length : p.lines ? p.lines.length : 0), placedBy: p.placedBy || '', raw: !!p.rowsRaw, state: partState(p), notes: (p.notes || []).map(n => String(n.m || n).replace(/<[^>]+>/g, '')).slice(0, 5) })) })) }),
   setPart: async (fid, pi, o) => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false, why: ['File not found'] }); const p = f.parts[+pi]; if (!p) return JSON.stringify({ ok: false, why: ['Part not found'] }); const x = JSON.parse(o);
     if (x.acct !== undefined && x.acct !== p.acct) { if (x.acct !== '*' && !acctById(x.acct)) return JSON.stringify({ ok: false, why: ['Account not found'] }); p.acct = x.acct; p.waiting = false; p.placedBy = 'your choice'; }
     if (x.month !== undefined && x.month !== p.month) { if (x.month && !/^\d{4}-\d{2}$/.test(x.month)) return JSON.stringify({ ok: false, why: ['Month must be like 2026-11'] }); p.month = x.month || null; p.needs = null; p.monthGuess = false; }
@@ -6836,6 +6836,18 @@ Object.assign(window.AD_API, {
     if (x.ok) p.checked = true;
     f.status = f.parts.some(q => q.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); changeLog('file', f.name + (p.sheet ? ' · ' + p.sheet : ''), null, JSON.stringify(x), 'import choice'); return JSON.stringify({ ok: true }); },
   removeFile: async fid => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false }); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); return JSON.stringify({ ok: true }); },
+});
+
+// v3.24.1 — map a new layout from the new screens: preview, the tool's guess for every column, apply and remember
+Object.assign(window.AD_API, {
+  mapInfo: (fid, pi) => { const f = FILES.find(x => x.id === fid), p = f && f.parts[+pi]; if (!p || !p.rowsRaw) return 'null'; const rows = p.rowsRaw.slice(0, 40).map(r => (r || []).slice(0, 40).map(c => c == null ? '' : String(c).slice(0, 80)));
+    const hrow = guessHeaderRow(p.rowsRaw); const kinds = Object.entries(MAPF).map(([k, F]) => ({ k, l: KIND_LABEL[k] || k, fields: F.map(x => ({ k: x[0], l: x[1], req: !!x[3] })), guess: guessCols((p.rowsRaw[hrow] || []).map(String), k, p.rowsRaw, hrow) }));
+    return JSON.stringify({ name: f.name, sheet: p.sheet || '', total: p.rowsRaw.length, rows, hrow, kinds }); },
+  guessMap: (fid, pi, kind, hrow) => { const f = FILES.find(x => x.id === fid), p = f && f.parts[+pi]; if (!p || !p.rowsRaw) return '{}'; return JSON.stringify(guessCols((p.rowsRaw[+hrow] || []).map(String), kind, p.rowsRaw, +hrow)); },
+  applyMapping: async (fid, pi, kind, hrow, colsJ) => { const f = FILES.find(x => x.id === fid), p = f && f.parts[+pi]; if (!p) return JSON.stringify({ ok: false, why: ['Not found'] }); const cols = JSON.parse(colsJ);
+    const miss = (MAPF[kind] || []).filter(x => x[3] && !(cols[x[0]] > -1)); if (miss.length) return JSON.stringify({ ok: false, why: ['Choose a column for: ' + miss.map(x => x[1]).join(', ')] });
+    applyMap(p, kind, +hrow, cols, true); p.notNeeded = false; p.ignored = false; place({ parts: [p], hint: f.hint, name: f.name, path: f.path }); f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok';
+    await DB.put('files', f.id, f); await save('prefs'); invalidate(); log(`Mapped: ${f.name} used as ${KIND_LABEL[kind]}`); return JSON.stringify({ ok: true, count: p.count || 0, label: KIND_LABEL[kind] }); },
 });
 </script>
 </body></html>
