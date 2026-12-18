@@ -44,6 +44,11 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     // an OnBuy sheet stays a marketplace sheet
     const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
     if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');
+    // a file that was set aside with the old data comes in again when read from the original folder
+    const asd = await pa.evaluate(async () => { const enc = t => new TextEncoder().encode(t); const csv = 'Date,Description,Amount\n2026-10-03,EBAY PAYOUT,39.74\n'; const f = new File([enc(csv)], 'aside test.csv');
+      const r1 = await intake(f, {}); const rec = r1.rec; FILES.splice(FILES.indexOf(rec), 1); await DB.del('files', rec.id); await DB.put('archive', rec.id, Object.assign({}, rec, { asideAt: 'x' }));
+      const r2 = await intake(new File([enc(csv)], 'aside test.csv'), {}); const back = FILES.some(x => x.name === 'aside test.csv'); const i = FILES.findIndex(x => x.name === 'aside test.csv'); if (i > -1) FILES.splice(i, 1); return { back, dup: !!r2.dup }; });
+    if (!asd.back || asd.dup) fail('file set aside did not come back: ' + JSON.stringify(asd)); else console.log('PASS a file set aside with the old data comes back when read again');
     // an old device's copy cannot bring back accounts set aside, nor drop a folder account
     const gd = await pa.evaluate(async () => { const keep = K.acc.slice(); K.prefs.fixedAcc = true; K.prefs.fixedDefs = [{ code: 'BAY-902', shop: 'Gshop', client: 'G', team: 'Team G', seller: 'g-seller' }]; K.prefs.accGone = ['aoldone'];
       K.acc = [{ id: 'aoldone', name: 'old one' }, { id: 'bbay902', name: 'wrong name', Team: 'x', code: 'BAY-902' }]; const ch = fixedGuard(); const out = { ch, ids: K.acc.map(a => a.id + ':' + a.name + ':' + a.Team) };

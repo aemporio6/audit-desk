@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.37.8';
+const APPV = '3.37.9';
 const READ_VER = '3.37.7'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -340,6 +340,7 @@ async function intake(file, hint = {}, path = '') {
   // the short legacy id is only a first filter: if the real digest differs, it is a different file
   if (dup && dup.sha256 && sha256 && dup.sha256 !== sha256) { id = id + '-' + sha256.slice(0, 10); dup = FILES.find(f => f.id === id) || (await DB.get('archive', id).catch(() => null)); }
   if (dup && !dup.sha256 && sha256) dup.sha256 = sha256;
+  if (dup && !FILES.includes(dup) && dup.asideAt) dup = null; // set aside with the old data: read again as a new file
   if (dup && path && dup.path !== path) { dup.altPaths = [...new Set([...(dup.altPaths || []), path])]; DB.put(FILES.includes(dup) ? 'files' : 'archive', dup.id, dup).catch(() => { }); setTimeout(() => { if (autoMerge()) { invalidate(); render(); } }, 0); }
   if (dup && FILES.includes(dup) && dup.readVer !== READ_VER && !dup._hist) {
     // read again with the newer readers; keep what you chose by hand
@@ -6152,7 +6153,9 @@ window.AD_API.fixedDefs = async (defsJ, goneJ) => { if ((K.prefs.viewAs || 'Owne
   replaceWaiting(); await save('acc', 'prefs'); invalidate(); return JSON.stringify({ ok: true, changed: ch, accounts: K.acc.map(a => a.name), placed: n + m, waiting: FILES.reduce((t, f) => t + f.parts.filter(p => p.waiting).length, 0) }); };
 // read the sheets again with the newer readers (pictures and PDFs are not downloaded again)
 window.AD_API.rereadSheets = async () => { if (typeof DRV === 'undefined' || !DRV.mcp) return JSON.stringify({ ok: false, why: ['Google Drive is not connected'] }); if (!DRV.seen) DRV.seen = (await DB.get('kv', 'driveSeen').catch(() => null)) || {};
-  let n = 0; FILES.forEach(f => { if (f.driveId && f.type !== 'image' && f.type !== 'pdf' && f.readVer !== READ_VER && DRV.seen[f.driveId]) { delete DRV.seen[f.driveId]; n++; } }); await DB.put('kv', 'driveSeen', DRV.seen).catch(() => { });
+  let n = 0; FILES.forEach(f => { if (f.driveId && f.type !== 'image' && f.type !== 'pdf' && f.readVer !== READ_VER && DRV.seen[f.driveId]) { delete DRV.seen[f.driveId]; n++; } });
+  const have = new Set(FILES.map(f => f.driveId).filter(Boolean)); let lost = 0; Object.keys(DRV.seen).forEach(id => { if (!have.has(id)) { delete DRV.seen[id]; lost++; } }); n += lost; // files that never came in (for example the same file was in the old data set aside)
+  await DB.put('kv', 'driveSeen', DRV.seen).catch(() => { });
   if (!DRV.busy) setTimeout(() => driveSync(true), 0); return JSON.stringify({ ok: true, again: n }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
 
