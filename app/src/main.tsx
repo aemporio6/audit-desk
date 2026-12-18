@@ -25,6 +25,7 @@ const GroupPage = lazy(() => import('./pages/Group'));
 const Trends = lazy(() => import('./pages/Trends'));
 const Scores = lazy(() => import('./pages/Scores'));
 const Fixes = lazy(() => import('./pages/Fixes'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 function Routed() {
   useKeys();
@@ -45,6 +46,7 @@ function Routed() {
         <Route path="/trends" element={<Trends />} />
         <Route path="/scores" element={<Scores />} />
         <Route path="/fixes" element={<Fixes />} />
+        <Route path="/settings" element={<Settings />} />
         <Route path="/audit/:acct/:month" element={<LedgerPage />} />
         <Route path="*" element={<Today />} />
       </Routes></Suspense>

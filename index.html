@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.27.0';
+const APPV = '3.28.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5976,5 +5976,14 @@ Object.assign(window.AD_API, {
   fixNo: (order, ae) => { K.prefs.mcostNo = K.prefs.mcostNo || {}; K.prefs.mcostNo[order + '|' + (ae || 'same')] = 1; save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
   fixUndo: order => { const old = (K.prefs.mcost || {})[order]; if (!old) return JSON.stringify({ ok: false }); delete K.prefs.mcost[order]; changeLog('cost', order, old.cost, null, 'taken back'); save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
 });
+
+// v3.28 — connections and safety at a glance for the new Settings screen (read only)
+window.AD_API.status = () => { const ok = f => { try { return f(); } catch (e) { return null; } };
+  return JSON.stringify({ version: APPV, viewAs: K.prefs.viewAs || 'Owner',
+    google: { on: !!ok(() => gwOk()), email: ok(() => GW.email) || '', web: typeof IS_WEB !== 'undefined' && !!IS_WEB },
+    drive: { folders: ok(() => roots().length) || 0, busy: !!(typeof DRV !== 'undefined' && DRV.busy), msg: String((typeof DRV !== 'undefined' && DRV.msg) || '').replace(/<[^>]+>/g, '').slice(0, 200), files: FILES.length },
+    server: { up: typeof SRV !== 'undefined' ? SRV.up : null, last: typeof SRV !== 'undefined' ? SRV.last : null, err: typeof SRV !== 'undefined' ? String(SRV.err || '') : '' },
+    helper: { on: !!ok(() => WK.url) }, locks: Object.keys(K.locks || {}).length, cutoffDay: K.prefs.cutoffDay || 10,
+    errors: (K.errors || []).slice(0, 5).map(e => ({ at: e.at || '', m: String(e.m || e.msg || e.message || '').slice(0, 160) })) }); };
 </script>
 </body></html>
