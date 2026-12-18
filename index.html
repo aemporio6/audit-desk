@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.33.1';
+const APPV = '3.34.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1688,6 +1688,7 @@ async function driveSync(manual) {
       const n0 = found.length;
       if (meta && meta.mimeType === 'application/vnd.google-apps.folder') await walkDrive(r.id, meta.title || r.name, found, 0);
       else if (meta && meta.id) found.push(Object.assign({ path: '' }, meta));
+      if (r.skip) { let rx = null; try { rx = new RegExp(r.skip, 'i'); } catch (e) { } if (rx) { const keep = found.slice(n0).filter(f => !rx.test((f.path || '') + '/' + (f.title || ''))); found.splice(n0, found.length - n0, ...keep); } }
       for (let i = n0; i < found.length; i++) found[i]._root = r;
       r.lastRead = new Date().toISOString(); r.count = found.length - n0; r.bad = false; if (meta && meta.title) r.title = meta.title; r.isFolder = !!(meta && meta.mimeType === 'application/vnd.google-apps.folder');
     }
@@ -1744,7 +1745,7 @@ function safeRender() { const a = document.activeElement; if (a && ['INPUT', 'TE
 // move a locked old month's Drive files into "Audits Archive / <Account> <month>"
 async function driveArchive(acct, m, recs) {
   if (!DRV.mcp || !recs.some(r => r.driveId)) return '';
-  const root = roots().find(r => !r.bad && r.isFolder); if (!root) return '';
+  const root = roots().find(r => !r.bad && r.isFolder && !r.ro); if (!root) return '';
   const findOrMake = async (parent, title) => { const r = pay(await gcall('search_files', { query: `parentId = '${parent}' and title = '${title.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder'`, pageSize: 5, excludeContentSnippets: true })); if (r && r.files && r.files[0]) return r.files[0].id; const c = pay(await gcall('create_file', { title, contentMimeType: 'application/vnd.google-apps.folder', parentId: parent })); return c.id || (c.file && c.file.id); };
   const arch = await findOrMake(root.id, 'Audits Archive'); const sub = await findOrMake(arch, `${acct.name} ${m}`);
   for (const r of recs) if (r.driveId) { try { await gcall('update_file', { fileId: r.driveId, parentId: sub }); } catch (e) { logErr(e, 'drive move ' + r.name); } }
@@ -1867,7 +1868,7 @@ let UPBUSY = false;
 async function moveUpload(rec) {
   try {
     if (!rec || !rec.handUp || !rec.driveId || typeof DRV === 'undefined' || !DRV.mcp) return;
-    const root = roots().find(r => !r.bad && r.isFolder); if (!root) return;
+    const root = roots().find(r => !r.bad && r.isFolder && !r.ro); if (!root) return;
     const p = rec.parts.find(q => q.acct && q.acct !== '*' && acctById(q.acct)); if (!p) return;
     const up = await upFolder(root.id, 'Audit Desk uploads'); const sub = up && await upFolder(up, `${acctById(p.acct).name}${p.month ? ' ' + MLL(p.month) : ''}`);
     if (!sub || sub === rec.driveParent) return;
@@ -1889,7 +1890,7 @@ async function flushUploads() {
     const L = (await DB.get('kv', 'pendUp').catch(() => null)) || []; if (!L.length) return;
     const waitRead = id => { const rec = FILES.find(f => f.id === id); return rec && !rec.driveId && !rec.ocr && (rec.type === 'image' || rec.type === 'pdf') && typeof OCR !== 'undefined' && !OCR.failed && ocrBase() && Date.now() - new Date(rec.added) < 180000; };
     if (L.every(waitRead)) return;
-    const root = roots().find(r => !r.bad && r.isFolder) || null; if (!root) return;
+    const root = roots().find(r => !r.bad && r.isFolder && !r.ro) || null; if (!root) return;
     const up = await upFolder(root.id, 'Audit Desk uploads'); if (!up) return;
     let fileArgs = false; try { fileArgs = !!(await DRV.mcp.listTools()).fileArgs; } catch (e) { }
     const big = (typeof IS_WEB !== 'undefined' && IS_WEB) || fileArgs;
@@ -5930,7 +5931,7 @@ Object.assign(window.AD_API, {
     for (const l of links) { const id = driveId(l); if (!id) { out.push({ what: l.slice(0, 60), err: 'Not a Google Drive link. For Dropbox, OneDrive or WeTransfer: download the file and drop it here.' }); continue; }
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
       if (!meta || !meta.id) { out.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
-      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.added = r.added || new Date().toISOString(); r.bad = false;
+      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
       await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; } out.push({ what: meta.title || 'Drive link', msg: String(DRV.msg || '').replace(/<[^>]+>/g, '') }); }
     invalidate(); return JSON.stringify({ out }); },
   files: () => JSON.stringify({ kinds: Object.entries(KIND_LABEL).map(([k, l]) => ({ k, l })), accounts: K.acc.map(a => ({ id: a.id, name: a.name || a.id })),
@@ -6069,5 +6070,16 @@ button.help{all:unset;cursor:pointer;display:inline-flex!important;align-items:c
     L2.forEach(n => { const span = document.createElement('span'); span.innerHTML = esc(n.nodeValue).replace(new RegExp('[' + Object.keys(MAP).join('') + ']', 'gu'), ch => MAP[ch] || ch); n.replaceWith(...span.childNodes); }); };
   const run = () => { ['view', 'layer', 'top', 'rail', 'mob'].forEach(id => swap(document.getElementById(id))); document.querySelectorAll('button.help').forEach(b => { if (b.textContent === '?') b.innerHTML = SVGI.info; }); };
   let t = null; new MutationObserver(() => { clearTimeout(t); t = setTimeout(run, 30); }).observe(document.body, { childList: true, subtree: true, characterData: true }); setTimeout(run, 100); }
+
+// v3.34 — view-only Drive folders: the tool only reads them (never puts a file in them, never moves or archives anything there),
+// and can leave out paths by a pattern (for example another person's shop). Added from a link with "view only".
+Object.assign(window.AD_API, {
+  addRoot: async (id, name, skip) => { if (!/^[\w-]{10,}$/.test(id)) return JSON.stringify({ ok: false, why: ['Not a Drive id'] }); let r = roots().find(x => x.id === id);
+    if (!r) { r = { id, name: name || 'Drive folder' }; roots().push(r); } Object.assign(r, { ro: true, fromLink: true, added: r.added || new Date().toISOString(), bad: false }); if (skip) r.skip = String(skip);
+    await save('prefs'); changeLog('drive', name || id, null, 'view-only folder' + (skip ? ' (left out: ' + skip + ')' : ''), 'added');
+    if (typeof DRV !== 'undefined' && DRV.mcp) { DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; } }
+    invalidate(); return JSON.stringify({ ok: true, msg: String((typeof DRV !== 'undefined' && DRV.msg) || '').replace(/<[^>]+>/g, ''), count: r.count || 0 }); },
+  roots: () => JSON.stringify(roots().map(r => ({ id: r.id, name: r.title || r.name, ro: !!r.ro, skip: r.skip || '', count: r.count || 0, lastRead: r.lastRead || '', bad: !!r.bad }))),
+});
 </script>
 </body></html>
