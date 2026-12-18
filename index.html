@@ -212,8 +212,8 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.38.3';
-const READ_VER = '3.38.3'; // files read by an older reader are read again when brought in again
+const APPV = '3.38.4';
+const READ_VER = '3.38.4'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const CUR = { GBP: '£', USD: '$', EUR: '€', AUD: 'A$', CAD: 'C$', PKR: 'Rs ', INR: '₹', AED: 'AED ', JPY: '¥' };
@@ -549,7 +549,7 @@ function costsFor(acctId) {
   // cost lists by SKU: the account's own lists first (by folder / file name), then lists of no account, then the other accounts' lists
   // (own stock, e.g. B- SKUs, is sold on several shops). Same order every time, so the cost never changes with the reading order.
   const owner = p => { const f = p._file || {}; const g = (p.sheet && guessAcct(p.sheet)) || guessAcct((f.path || '') + ' ' + (f.name || '')); return g ? g.id : null; };
-  const SP = activeParts('stock_cost'); const byName = (a, b) => String(a._file && a._file.name).localeCompare(String(b._file && b._file.name)) || String(a.sheet).localeCompare(String(b.sheet)); const stock = SP.filter(p => owner(p) === acctId).sort(byName).concat(SP.filter(p => !owner(p)).sort(byName), SP.filter(p => owner(p) && owner(p) !== acctId).sort(byName)).flatMap(p => p.rows);
+  const SP = activeParts('stock_cost'); const byName = (a, b) => String(a._file && a._file.name).localeCompare(String(b._file && b._file.name)) || String(a.sheet).localeCompare(String(b.sheet)); const stock = SP.filter(p => owner(p) === acctId).sort(byName).concat(SP.filter(p => !owner(p)).sort(byName), SP.filter(p => owner(p) && owner(p) !== acctId).sort(byName)).flatMap(p => p.rows).filter(r => { const k = String(r.sku || ''); return k && !AD.cleanOrder(k) && !/^\d{4}-\d{2}-\d{2}/.test(k) && !/^[\d.,\s£$-]+$/.test(k) && !/^(pending|actual|total|sku)\b/i.test(k); });
   // stock-in entries override (latest)
   const si = K.stockIn.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(s => ({ sku: s.sku, cost: s.cost, tab: 'confirmed stock in' }));
   return AD.buildCosts(va, stock.concat(si));
@@ -742,7 +742,7 @@ function applyMap(p, kind, hrow, cols, remember) {
     const row = rows[r] || []; if (!row.some(x => String(x).trim())) continue;
     let x = null;
     if (kind === 'va_sheet') { const o = AD.cleanOrder(g(row, 'order')); if (o) x = { order: o, cost: AD.P(g(row, 'cost')), ae: String(g(row, 'ae') || '').replace(/\D/g, ''), qty: AD.num(g(row, 'qty')), trk: String(g(row, 'trk') || ''), status: '', earn: null, sku: '', tab: p.sheet, row: r + 1 }; }
-    else if (kind === 'stock_cost') { const sku = String(g(row, 'sku') || '').trim(), c = AD.num(g(row, 'cost')); if (sku && c !== null) x = { sku, cost: Math.round(c * 100), qty: AD.num(g(row, 'qty')), tab: p.sheet, row: r + 1 }; }
+    else if (kind === 'stock_cost') { const sku = String(g(row, 'sku') || '').trim(), c = AD.num(g(row, 'cost')); if (sku && c !== null && !AD.cleanOrder(sku) && !/^\d{4}-\d{2}-\d{2}/.test(sku) && !/^[\d.,\s£$-]+$/.test(sku) && !/^(pending|actual|total|sku)\b/i.test(sku)) x = { sku, cost: Math.round(c * 100), qty: AD.num(g(row, 'qty')), tab: p.sheet, row: r + 1 }; }
     else if (kind === 'statement') { const d = AD.parseDate(g(row, 'date')), a = AD.num(g(row, 'amount')); if (d && a !== null) x = { date: d, amount: Math.round(a * 100), desc: String(g(row, 'desc') || ''), ccy: '', id: '', row: r + 1 }; }
     else if (kind === 'market_sales') { const id = String(g(row, 'order') || '').trim(); if (id) x = { order: id, amount: AD.P(g(row, 'amount')), fee: AD.P(g(row, 'fee')), date: AD.parseDate(g(row, 'date')), sku: '', qty: null }; }
     else if (kind === 'ae_orders') { const id = String(g(row, 'ae') || '').replace(/\D/g, ''); if (id.length >= 8) x = { ae: id, amount: AD.P(g(row, 'amount')), date: AD.parseDate(g(row, 'date')), status: '', order: null }; }
