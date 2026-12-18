@@ -36,6 +36,17 @@ const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
   '/audit': [{ sel: '.ant-progress', title: 'Close checklist', text: 'The 7 steps this month needs. Red steps say what is missing.' }, { sel: '[data-tour="filters"]', title: 'Every money line', text: 'Filter by kind or file, search an order. Each line shows the file row it came from.' }],
 };
 
+// the next job, always visible at the bottom (the tool never leaves you on a page without a next step)
+function nextJob(b: NonNullable<ReturnType<typeof useData>['board']>): { step: number; t: string; to: string; btn: string } | null {
+  const bad = b.todo.filter(x => x.type === 'bad').length, cannot = b.todo.filter(x => x.type === 'cannot').length, warn = b.todo.filter(x => x.type === 'warn').length;
+  if (!b.accounts.length) return { step: 1, t: 'Bring this month\'s files', to: '/import', btn: 'Import' };
+  if (cannot) return { step: 1, t: `${cannot} month${cannot > 1 ? 's' : ''} cannot be audited – a main report is missing`, to: '/todo?type=cannot', btn: 'See which' };
+  if (bad) return { step: 3, t: `Fix ${bad} mistake${bad > 1 ? 's' : ''}`, to: b.todo.some(x => x.type === 'bad' && /no cost/i.test(x.text)) ? '/fixes' : '/todo?type=bad', btn: 'Fix now' };
+  if (b.missing.length) return { step: 1, t: `Ask for ${b.missing.length} missing file${b.missing.length > 1 ? 's' : ''}`, to: '/missing', btn: 'Ask the VAs' };
+  if (warn) return { step: 3, t: `Look at ${warn} thing${warn > 1 ? 's' : ''} to check`, to: '/todo?type=warn', btn: 'Check' };
+  if (b.ready.length) return { step: 4, t: `Lock ${b.ready.length} clean month${b.ready.length > 1 ? 's' : ''}`, to: '/close', btn: 'Lock' };
+  return { step: 5, t: 'All done for these months – share the report', to: '/group', btn: 'Group report' };
+}
 export function Shell({ children }: { children: ReactNode }) {
   const nav = useNavigate(); const loc = useLocation(); const { board, reload, loading } = useData();
   const screens = Grid.useBreakpoint(); const phone = screens.md === false;
@@ -121,7 +132,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <Content style={{ padding: phone ? 14 : 28, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
           {t && t.bad > 0 && sel !== '/todo' && <div role="status" style={{ marginBottom: 16 }} />}
           {children}
+          <div style={{ height: 70 }} />
         </Content>
+        {board && (() => { const j = nextJob(board); if (!j) return null; const here = (loc.pathname + loc.search) === j.to; return (
+          <div role="status" aria-live="polite" style={{ position: 'sticky', bottom: 0, zIndex: 15, background: dark ? '#17202a' : '#ffffff', borderTop: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), padding: phone ? '8px 12px' : '10px 28px', display: 'flex', alignItems: 'center', gap: 12, boxShadow: '0 -4px 14px rgba(20,32,46,.06)' }}>
+            <span style={{ fontWeight: 700, color: '#1d4f91', whiteSpace: 'nowrap' }}>Step {j.step} of 5</span>
+            <span style={{ flex: 1, fontSize: phone ? 14 : 16, fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: phone ? 'normal' : 'nowrap' }}>Next: {j.t}</span>
+            {!here && <Button type="primary" onClick={() => nav(j.to)}>{j.btn} →</Button>}
+          </div>); })()}
       </Layout>
       <Tour open={tour} onClose={() => setTour(false)} steps={steps} indicatorsRender={(c, total) => <span style={{ fontWeight: 600 }}>{c + 1} / {total}</span>} />
     </Layout>
