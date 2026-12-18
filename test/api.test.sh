@@ -108,6 +108,12 @@ ok "night: a key cannot start it" "$(c -X POST -H "X-Api-Key: $H" -d '{}' ${B}ni
 ok "night: the helper (a key) can read the result for the morning email" "$(c -H "X-Api-Key: $H" ${B}night)" '"files":3'
 ok "night: no Drive pass in backups" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now >/dev/null; gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c night_token || true)" '^0'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
+# journal: lines with a hash chain; the same line twice is kept once; a changed old line is found
+ok "journal: lines added" "$(c -X POST -H 'Authorization: Bearer good' -d '{"lines":[{"id":"x1","kind":"cost","ref":"12-34567-89012","old":"","new":"4.20","why":"AliExpress order"},{"id":"x2","kind":"lock","ref":"a 2026-10","new":"locked"}]}' ${B}journal)" '"added":2'
+ok "journal: same line again not added" "$(c -X POST -H 'Authorization: Bearer good' -d '{"lines":[{"id":"x1","kind":"cost","ref":"12-34567-89012","new":"4.20"}]}' ${B}journal)" '"already":1'
+ok "journal: chain is whole" "$(c -H 'Authorization: Bearer good' ${B}journal)" '"ok":true,"lines":2'
+php -r '$d=new PDO("sqlite:'"$T"'/ad.db"); $d->exec("UPDATE ad_journal SET new_v=\"9.99\" WHERE client_id=\"x1\"");'
+ok "journal: a changed old line is found" "$(c -H 'Authorization: Bearer good' ${B}journal)" '"broken_at":1'
 # rate limits: many refused sign-ins from one address are told to wait; the owner is never refused by them
 for i in $(seq 1 22); do c -H 'Authorization: Bearer bad' ${B}state >/dev/null; done
 ok "many refused sign-ins: told to wait" "$(c -H 'Authorization: Bearer bad' ${B}state)" 'too_many_refused'

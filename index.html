@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.28.0';
+const APPV = '3.29.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -5985,5 +5985,15 @@ window.AD_API.status = () => { const ok = f => { try { return f(); } catch (e) {
     server: { up: typeof SRV !== 'undefined' ? SRV.up : null, last: typeof SRV !== 'undefined' ? SRV.last : null, err: typeof SRV !== 'undefined' ? String(SRV.err || '') : '' },
     helper: { on: !!ok(() => WK.url) }, locks: Object.keys(K.locks || {}).length, cutoffDay: K.prefs.cutoffDay || 10,
     errors: (K.errors || []).slice(0, 5).map(e => ({ at: e.at || '', m: String(e.m || e.msg || e.message || '').slice(0, 160) })) }); };
+
+// v3.29 — every change line also goes to the server journal (append-only, hash chain). Lines wait on this device until the
+// server takes them (owner signed in); nothing is lost when offline.
+const JQ = { key: 'ad-journal-q', get() { try { return JSON.parse(localStorage.getItem(this.key) || '[]'); } catch (e) { return []; } }, set(L) { try { localStorage.setItem(this.key, JSON.stringify(L.slice(-2000))); } catch (e) { } }, busy: false };
+{ const _cl = changeLog; changeLog = function (kind, ref, oldV, newV, why) { try { { const L = JQ.get(); L.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), at: new Date().toISOString(), who: K.prefs.viewAs || K.prefs.owner || '', kind: String(kind || ''), ref: String(ref || ''), old: oldV == null ? '' : String(oldV), new: newV == null ? '' : String(newV), why: String(why || '') }); JQ.set(L); setTimeout(jFlush, 2000); } } catch (e) { } return _cl.apply(this, arguments); }; }
+async function jFlush() { if (JQ.busy) return; const L = JQ.get(); if (!L.length) return; try { if (typeof srvOwner !== 'function' || !srvOwner()) return; } catch (e) { return; }
+  JQ.busy = true; try { const part = L.slice(0, 200); await srvFetch('/journal', { method: 'POST', body: JSON.stringify({ lines: part }) }); const ids = new Set(part.map(x => x.id)); JQ.set(JQ.get().filter(x => !ids.has(x.id))); }
+  catch (e) { if (!/journal|404|not_found/i.test(String(e.code || e.message))) logErr(e, 'journal'); } finally { JQ.busy = false; } }
+setInterval(() => { try { jFlush(); } catch (e) { } }, 60000);
+window.AD_API.journalWaiting = () => JQ.get().length;
 </script>
 </body></html>

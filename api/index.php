@@ -7,7 +7,7 @@
 // Secrets never live here: the database password etc. are in ~/audit_desk/config.php (outside public_html).
 declare(strict_types=1);
 
-const AD_API_VERSION = '1.4.0';
+const AD_API_VERSION = '1.5.0';
 const AD_MAX_BODY = 60 * 1024 * 1024; // 60 MB
 const AD_KEEP_HISTORY = 300;
 const AD_J = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION;
@@ -42,11 +42,12 @@ function ad_install(): array {
     "CREATE TABLE IF NOT EXISTS ad_users (email VARCHAR(190) PRIMARY KEY, name VARCHAR(120), role VARCHAR(20) NOT NULL, accounts TEXT, active TINYINT NOT NULL DEFAULT 1, added_at VARCHAR(30) NOT NULL, added_by VARCHAR(190), last_seen VARCHAR(30))$eng",
     "CREATE TABLE IF NOT EXISTS ad_errors (id $ai, day VARCHAR(10) NOT NULL, hash CHAR(40) NOT NULL, first_at VARCHAR(30) NOT NULL, last_at VARCHAR(30) NOT NULL, n INT NOT NULL DEFAULT 1, who VARCHAR(190), ver VARCHAR(20), place VARCHAR(80), msg TEXT)$eng",
     "CREATE TABLE IF NOT EXISTS ad_access (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), role VARCHAR(20), ip VARCHAR(64), method VARCHAR(8), route VARCHAR(80), status INT)$eng",
+    "CREATE TABLE IF NOT EXISTS ad_journal (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), kind VARCHAR(40) NOT NULL, ref VARCHAR(255), old_v TEXT, new_v TEXT, why TEXT, client_id VARCHAR(64), prev_hash CHAR(64) NOT NULL, hash CHAR(64) NOT NULL)$eng",
   ];
   foreach ($sql as $q) $db->exec($q);
   if (ad_is_mysql()) $db->exec('ALTER TABLE ad_settings MODIFY v MEDIUMTEXT'); // the night result can be bigger than 64 KB
   try { $db->exec('CREATE INDEX ad_access_ip_at ON ad_access (ip, at)'); } catch (Throwable $e) { } // already there
-  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors']];
+  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors', 'ad_journal']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function ad_log(string $who, string $action, $detail): void {
@@ -218,6 +219,7 @@ function ad_backup_make(string $who = 'night job', ?string $date = null): array 
   $payload = ['backup_of' => 'Audit Desk', 'date' => $date, 'made_at' => ad_now(), 'api' => AD_API_VERSION,
     'state' => $s ? ['version' => (int)$s['version'], 'encrypted' => (bool)$s['encrypted'], 'saved_at' => $s['saved_at'], 'saved_by' => $s['saved_by'], 'sha256' => $s['sha256'], 'data' => $s['data']] : null,
     'change_log' => $db->query('SELECT at, who, action, detail FROM ad_change_log ORDER BY id')->fetchAll(),
+    'journal' => $db->query('SELECT id, at, who, kind, ref, old_v, new_v, why, prev_hash, hash FROM ad_journal ORDER BY id')->fetchAll(), 'journal_seal' => ad_journal_seal($date),
     'api_keys' => $db->query('SELECT name, key_tail, can_write, active, created_at, created_by, last_used FROM ad_api_keys ORDER BY id')->fetchAll(),
     'settings' => $set];
   $json = json_encode($payload, AD_J); $gz = gzencode($json, 9); $tmp = "$f.tmp";
@@ -262,6 +264,24 @@ function ad_count_ip(int $sec, bool $refusedOnly): int { try {
   $s = ad_db()->prepare($q); $s->execute([ad_ip(), gmdate('Y-m-d\TH:i:s\Z', time() - $sec)]); return (int)($s->fetch()['n'] ?? 0); } catch (Throwable $e) { return 0; } }
 function ad_rate_flood(): void { if (ad_count_ip(60, false) > AD_RATE_PER_MIN) { header('Retry-After: 30'); ad_fail(429, 'slow_down', 'Too many calls from this address in one minute. Wait 30 seconds.'); } }
 function ad_rate_refused(): void { $n = ad_count_ip(900, true); if ($n >= AD_REFUSED_15MIN) { usleep(min(3000000, 150000 * ($n - AD_REFUSED_15MIN + 1))); header('Retry-After: 300'); ad_fail(429, 'too_many_refused', 'Too many refused sign-ins from this address. Wait 5 minutes and try again.'); } }
+
+// v1.5 — journal: every change the tool makes (cost set, lock, rule, case, import choice …) as one line that is never changed.
+// Each line carries the fingerprint of the line before it (hash chain), so a changed or deleted old line is found at once.
+// Every day the last fingerprint is sealed (kept in settings and in the backup).
+function ad_journal_hash(string $prev, array $l): string { return hash('sha256', $prev . '|' . json_encode([$l['at'], $l['who'], $l['kind'], $l['ref'], $l['old_v'], $l['new_v'], $l['why']], AD_J)); }
+function ad_journal_add(string $who, array $lines): array { $db = ad_db(); $n = 0; $skip = 0;
+  $db->beginTransaction(); try {
+    $last = $db->query('SELECT hash FROM ad_journal ORDER BY id DESC LIMIT 1')->fetch(); $prev = $last ? $last['hash'] : str_repeat('0', 64);
+    $seen = $db->prepare('SELECT 1 FROM ad_journal WHERE client_id = ?'); $ins = $db->prepare('INSERT INTO ad_journal (at, who, kind, ref, old_v, new_v, why, client_id, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    foreach (array_slice($lines, 0, 500) as $x) { $cid = substr((string)($x['id'] ?? ''), 0, 64); if ($cid !== '') { $seen->execute([$cid]); if ($seen->fetch()) { $skip++; continue; } }
+      $l = ['at' => substr((string)($x['at'] ?? ad_now()), 0, 30), 'who' => substr((string)($x['who'] ?? $who), 0, 190), 'kind' => substr((string)($x['kind'] ?? 'change'), 0, 40), 'ref' => substr((string)($x['ref'] ?? ''), 0, 255), 'old_v' => substr((string)($x['old'] ?? ''), 0, 4000), 'new_v' => substr((string)($x['new'] ?? ''), 0, 4000), 'why' => substr((string)($x['why'] ?? ''), 0, 2000)];
+      $h = ad_journal_hash($prev, $l); $ins->execute([$l['at'], $l['who'], $l['kind'], $l['ref'], $l['old_v'], $l['new_v'], $l['why'], $cid, $prev, $h]); $prev = $h; $n++; }
+    $db->commit(); } catch (Throwable $e) { $db->rollBack(); throw $e; }
+  return ['added' => $n, 'already' => $skip]; }
+function ad_journal_verify(): array { $prev = str_repeat('0', 64); $n = 0;
+  foreach (ad_db()->query('SELECT * FROM ad_journal ORDER BY id') as $r) { $n++; if ($r['prev_hash'] !== $prev || ad_journal_hash($prev, $r) !== $r['hash']) return ['ok' => false, 'lines' => $n, 'broken_at' => (int)$r['id'], 'at' => $r['at']]; $prev = $r['hash']; }
+  return ['ok' => true, 'lines' => $n, 'last' => $prev]; }
+function ad_journal_seal(?string $day = null): array { $day = $day ?: gmdate('Y-m-d'); $v = ad_journal_verify(); ad_setting('seal:' . $day, json_encode(['at' => ad_now()] + $v, AD_J)); return ['day' => $day] + $v; }
 function ad_route(): void {
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   $path = '/' . trim((string)($_GET['r'] ?? ($_SERVER['PATH_INFO'] ?? '')), '/');
@@ -297,6 +317,9 @@ function ad_route(): void {
     if (!$h) ad_fail(404, 'no_version', 'That version is not kept.');
     ad_out(200, ad_save_state($who, (string)$h['data'], (bool)$h['encrypted'], null, 'brought back version ' . $v));
   }
+  // ---- journal (v1.5): append-only change lines with a hash chain ----
+  if ($path === '/journal' && $method === 'POST') { $who = ad_caller(); if (empty($who['write'])) ad_fail(403, 'cannot_write', 'Your role may not write.'); $b = ad_body(); ad_out(200, ['ok' => true] + ad_journal_add($who['who'], (array)($b['lines'] ?? []))); }
+  if ($path === '/journal' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); $rows = ad_db()->query('SELECT id, at, who, kind, ref, old_v, new_v, why FROM ad_journal ORDER BY id DESC LIMIT 300')->fetchAll(); ad_out(200, ['ok' => true, 'verify' => ad_journal_verify(), 'lines' => $rows]); }
   if ($path === '/log' && $method === 'GET') {
     $who = ad_caller(); ad_need_owner($who);
     $rows = ad_db()->query('SELECT at, who, action, detail FROM ad_change_log ORDER BY id DESC LIMIT 200')->fetchAll();
