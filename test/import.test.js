@@ -26,6 +26,10 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     const oc = await pa.evaluate(async b64 => { const u = Uint8Array.from(atob(b64), c => c.charCodeAt(0)); const r = await intake(new File([u], 'statement photo.png'), {}); const f = FILES.find(x => x.name === 'statement photo.png');
       f.ocr = null; ocrCachePut(f, 'Barclays statement 03 Oct 2026 EBAY PAYOUT 39.74'); const keep = JSON.stringify(K.prefs.ocrc); f.ocr = null; const n = ocrFromCache(); return { n, has: !!f.ocr, cached: keep.length > 20 }; }, fs.readFileSync(path.join(root, 'icons/icon-512.png')).toString('base64'));
     if (!oc.n || !oc.has) fail('a picture read before is not taken from the kept text: ' + JSON.stringify(oc)); else console.log('PASS a picture read once is not read again (kept text used)');
+    // private data stays out: a login file is not read; card numbers are not kept
+    const pv = await pa.evaluate(async () => { const enc = t => new TextEncoder().encode(t); await intake(new File([enc('Site,User Name,Password\nebay,shop1,abc123\n')], 'Account Login Details.csv'), {});
+      await intake(new File([enc('Date,Description,Amount,Card Number\n2026-10-03,ALIEXPRESS,-12.50,4111111111111111\n')], 'bank oct.csv'), {}); return { login: FILES.some(x => /Login/.test(x.name)), card: JSON.stringify(FILES.map(f => f.parts)).includes('4111111111111111') }; });
+    if (pv.login || pv.card) fail('private data was kept: ' + JSON.stringify(pv)); else console.log('PASS private data (logins, card numbers) left out');
     // B: new screens, empty data, everything dropped in the importer
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
     await p.route('https://**', r => r.abort()); await p.goto(base + '/next/index.html#/import'); await p.waitForSelector('[data-tour=drop] input[type=file]', { state: 'attached', timeout: 90000 });

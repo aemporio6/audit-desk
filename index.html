@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.35.1';
+const APPV = '3.36.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1689,6 +1689,7 @@ async function driveSync(manual) {
       if (meta && meta.mimeType === 'application/vnd.google-apps.folder') await walkDrive(r.id, meta.title || r.name, found, 0);
       else if (meta && meta.id) found.push(Object.assign({ path: '' }, meta));
       if (r.skip) { let rx = null; try { rx = new RegExp(r.skip, 'i'); } catch (e) { } if (rx) { const keep = found.slice(n0).filter(f => !rx.test((f.path || '') + '/' + (f.title || ''))); found.splice(n0, found.length - n0, ...keep); } }
+      { const keep = found.slice(n0).filter(f => !(typeof PRIV_NAME !== 'undefined' && PRIV_NAME.test(f.title || ''))); found.splice(n0, found.length - n0, ...keep); } // private files (logins, card / bank details) are not read
       for (let i = n0; i < found.length; i++) found[i]._root = r;
       r.lastRead = new Date().toISOString(); r.count = found.length - n0; r.bad = false; if (meta && meta.title) r.title = meta.title; r.isFolder = !!(meta && meta.mimeType === 'application/vnd.google-apps.folder');
     }
@@ -6105,5 +6106,20 @@ window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs ||
   await save(...keepKeys); changeLog('start', 'MASTER EBAY', 'old data set aside at ' + ts, defs.length + ' accounts from the folder', 'owner asked: start from the original folder'); invalidate();
   return JSON.stringify({ ok: true, aside: 'aside_' + ts, accounts: K.acc.length }); };
 window.AD_API.asideList = async () => JSON.stringify(((await DB.keys ? await DB.keys('kv') : []) || []).filter(k => String(k).startsWith('aside_')));
+
+// v3.36 — private data stays out: login / password / card / bank-detail files and tabs are not read at all, and columns with
+// card numbers, passwords, account numbers, sort codes or IBANs are emptied before anything is kept. Shown as "left out".
+const PRIV_NAME = /pass\s*word|passwd|log\s*in\s*details?|credential|card\s*(details?|numbers?)|bank\s*details?|account\s*details|api\s*key|secret|\bpin\b|security\s*code|\bcvv\b/i;
+const PRIV_COL = /pass\s*word|passwd|\bpin\b|cvv|cvc|security\s*code|card\s*(no|num|number)|card$|long\s*card|iban|sort\s*code|account\s*(no|num|number)|acc\s*no|routing|swift|bic\b|user\s*name|login|e-?mail\s*password/i;
+function privClean(rec) { if (!rec || !rec.parts) return 0; let n = 0;
+  const before = rec.parts.length; rec.parts = rec.parts.filter(p => !(PRIV_NAME.test(p.sheet || '') || PRIV_NAME.test(p.label || ''))); n += before - rec.parts.length;
+  rec.parts.forEach(p => { if (!p.rowsRaw) return; const h = guessHeaderRow(p.rowsRaw), H = p.rowsRaw[h] || []; const cols = H.map((c, i) => PRIV_COL.test(String(c || '')) ? i : -1).filter(i => i > -1);
+    if (cols.length) { p.rowsRaw.forEach((r, ri) => { if (ri > h && r) cols.forEach(i => { if (r[i] != null && String(r[i]).trim()) { r[i] = '(left out: private)'; n++; } }); }); p.privCols = cols.map(i => String(H[i])); } });
+  if (n) { rec.privLeftOut = (rec.privLeftOut || 0) + n; rec.parts.forEach(p => { p.notes = p.notes || []; if (!p.notes.some(x => /private/.test(x.m || ''))) p.notes.push({ t: 'grey', m: 'Private data (logins, passwords, card or bank details) left out – not kept, not shown.' }); }); }
+  if (!rec.parts.length) rec.parts.push({ kind: 'unknown', label: 'Private – left out', notNeeded: true, ignored: true, acct: '*', notes: [{ t: 'grey', m: 'Only private data (logins / card / bank details) – left out.' }] });
+  return n; }
+{ const _ik = intake; intake = async function (file, hint, path) {
+    if (PRIV_NAME.test((file && file.name) || '')) return { rec: null, msgs: [{ t: 'grey', m: `“${file.name}” looks like private data (logins / passwords / card or bank details) – left out, not read.` }] };
+    const r = await _ik.apply(this, arguments); try { if (r && r.rec && privClean(r.rec)) { await DB.put('files', r.rec.id, r.rec).catch(() => { }); invalidate(); (r.msgs = r.msgs || []).push({ t: 'grey', m: 'Private columns or tabs (logins, card or bank details) were left out.' }); } } catch (e) { logErr(e, 'private'); } return r; }; }
 </script>
 </body></html>
