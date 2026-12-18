@@ -212,7 +212,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.30.0';
+const APPV = '3.31.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6002,5 +6002,16 @@ window.AD_API.bridge = (acct, m) => { const A = getAudit(acct, m); if (!A || !A.
     ['Earlier money paid out this month', R(c.opening), 'step'], ['Money on hold', R(c.holds), 'step'], ['Paid out next month', -R(c.later), 'step'], ['Not paid out yet', -R(c.held), 'step'], ['Not explained', -R(c.diff), 'step'], ['Paid out to the bank', R(c.payouts), 'total']];
   const check = R(A.profit) + R(A.cogs) - R(A.supplierRefunds) === R(c.net) && R(c.opening) + R(c.net) + R(c.holds) - R(c.later) - R(c.held) - R(c.diff) === R(c.payouts);
   return JSON.stringify({ steps: steps.map(([t, v, k]) => ({ t, v, k })), check, nPayouts: c.nPayouts || 0 }); };
+
+// v3.31 — partners: each person's share per account and month (from the account's split), and "agreed" kept with who, when and how
+Object.assign(window.AD_API, {
+  partners: () => { const out = []; let L = []; try { L = allAudits(); } catch (e) { }
+    L.forEach(({ a, m, A }) => { let c = null; try { c = splitCalc(a, A.profit || 0, K.locks[a.id + '|' + m], m); } catch (e) { return; }
+      (c.rows || []).forEach(r => (r.each || []).forEach(e => { if (!e.amt) return; out.push({ who: String(e.who), role: r.role || '', acct: a.id, acctName: a.name, month: m, amt: Math.round(e.amt), how: r.how, v: r.v, profit: Math.round(A.profit || 0), locked: !!K.locks[a.id + '|' + m] }); })); });
+    return JSON.stringify({ lines: out, agree: K.prefs.agree || {} }); },
+  setAgree: (who, m, how, note) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner records this'] }); K.prefs.agree = K.prefs.agree || {};
+    const k = who + '|' + m; if (!how) { delete K.prefs.agree[k]; changeLog('partner', k, 'agreed', null, 'taken back'); } else { K.prefs.agree[k] = { at: new Date().toISOString(), by: K.prefs.viewAs || 'Owner', how: String(how).slice(0, 40), note: String(note || '').slice(0, 300) }; changeLog('partner', k, null, 'agreed · ' + how, note || ''); }
+    save('prefs'); invalidate(); return JSON.stringify({ ok: true }); },
+});
 </script>
 </body></html>

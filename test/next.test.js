@@ -63,7 +63,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     if (!brs.length || !brs.every(Boolean)) fail('profit → bank bridge does not add up: ' + JSON.stringify(brs));
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
-    for (const r of ['', 'settings', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules']) { await q.goto(base + '/next/index.html#/' + r); await q.waitForTimeout(r ? 700 : 1500); const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail(`phone page /${r} scrolls sideways: ${sw}`); }
+    for (const r of ['', 'partners', 'settings', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules']) { await q.goto(base + '/next/index.html#/' + r); await q.waitForTimeout(r ? 700 : 1500); const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail(`phone page /${r} scrolls sideways: ${sw}`); }
     if (errs.length) fail('errors: ' + errs.slice(0, 3).join(' | '));
     if (!process.exitCode) console.log(`new screens OK: profit ${want}, ${classic.todo.length} to-do rows, ledger proof green, filters, phone width`);
   } catch (e) { fail(e.message); } finally { await b.close(); srv.close(); }
