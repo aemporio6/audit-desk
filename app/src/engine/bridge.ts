@@ -17,7 +17,8 @@ export interface LedgerLine { n: number; t: string; amt: Pence; file: string; ta
 export interface Ledger { key: string; lines: LedgerLine[]; ok: boolean; checks: { name: string; ok: boolean; want?: Pence; got?: Pence }[] }
 export interface Guide { pages: Record<string, { what: string; steps: string[] } | null>; sections: Record<string, string[]>; buttons: Record<string, string[]>; fields: Record<string, string>; viewNames: Record<string, string> }
 
-interface Api { ready: () => boolean; stamp: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string }
+interface Api { ready: () => boolean; stamp?: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string }
+declare const __BUILD__: string;
 type W = Window & { AD_API?: Api };
 let frame: HTMLIFrameElement | null = null;
 let readyP: Promise<Api> | null = null;
@@ -30,7 +31,7 @@ export function engine(): Promise<Api> {
     frame.setAttribute('aria-hidden', 'true');
     frame.tabIndex = -1;
     frame.style.cssText = 'position:fixed;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden';
-    frame.src = '../index.html?engine=1#v=home';
+    frame.src = '../index.html?engine=1&b=' + __BUILD__ + '#v=home'; // b= makes the browser fetch the engine that belongs to this build
     let tries = 0;
     const check = () => {
       try { const w = frame!.contentWindow as W; if (w && w.AD_API && w.AD_API.ready()) return resolve(w.AD_API); } catch { /* still loading */ }
@@ -44,7 +45,7 @@ export function engine(): Promise<Api> {
 }
 
 const parse = <T,>(s: string): T => JSON.parse(s) as T;
-export const getStamp = async () => (await engine()).stamp();
+export const getStamp = async () => { const a = await engine(); return a.stamp ? a.stamp() : 0; };
 export const getBoard = async (all = false) => parse<Board>((await engine()).board(all));
 export const getLedger = async (acct: string, month: string) => parse<Ledger | null>((await engine()).ledger(acct, month));
 export const getGuide = async () => parse<Guide>((await engine()).guide());
