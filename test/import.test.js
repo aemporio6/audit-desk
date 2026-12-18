@@ -37,6 +37,13 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
       place(rec); const r2 = { name: 'x.xlsx', path: 'MASTER/misc', hint: {}, parts: [{ kind: 'mkt_orders', shop: 'Brit Choice', sheet: 'Brit Choice', rows: [] }] }; place(r2);
       const out = { tabs, a: rec.parts.map(p => p.acct), n: K.acc.length - n0, w: r2.parts[0].waiting }; K.acc = K.acc.filter(a => a.id !== 'bfx1' && a.id !== 'aothersell'); delete K.prefs.fixedAcc; return out; });
     if (!fx.tabs || fx.a[0] !== 'bfx1' || fx.a[1] !== 'bfx1' || fx.n !== 1 || !fx.w) fail('accounts fixed from the folder: ' + JSON.stringify(fx)); else console.log('PASS accounts from the original folder: no accounts made from tab names, files go by folder');
+    // an eBay VA cost sheet laid out like a marketplace sheet (Order No, Selling Price, Total Cost, Net Profit) is read as a VA cost sheet
+    const vs = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Total Cost,Net Profit\n2026-08-01,12-34567-89012,20,10,8\n2026-08-02,12-34567-89013,15,7,6\n2026-08-03,12-34567-89014,30,12,15\n'; const r = AD.ingest('dan-seller-uk ORDER SHEET.csv', new TextEncoder().encode(csv).buffer); const p = r.parts[0]; return { kind: p.kind, n: p.count, cost: p.rows && p.rows[0] && p.rows[0].cost };
+      });
+    if (vs.kind !== 'va_sheet' || vs.n !== 3 || vs.cost !== 1000) fail('eBay VA sheet read as: ' + JSON.stringify(vs)); else console.log('PASS an eBay VA sheet with “Order No / Total Cost” is read as the VA cost sheet');
+    // an OnBuy sheet stays a marketplace sheet
+    const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
+    if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');
     // an old device's copy cannot bring back accounts set aside, nor drop a folder account
     const gd = await pa.evaluate(async () => { const keep = K.acc.slice(); K.prefs.fixedAcc = true; K.prefs.fixedDefs = [{ code: 'BAY-902', shop: 'Gshop', client: 'G', team: 'Team G', seller: 'g-seller' }]; K.prefs.accGone = ['aoldone'];
       K.acc = [{ id: 'aoldone', name: 'old one' }, { id: 'bbay902', name: 'wrong name', Team: 'x', code: 'BAY-902' }]; const ch = fixedGuard(); const out = { ch, ids: K.acc.map(a => a.id + ':' + a.name + ':' + a.Team) };
