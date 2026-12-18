@@ -31,6 +31,15 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     // close months: pre-lock checks say why a month with a mistake cannot be locked
     const pl = await p.evaluate(c => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.preLock(c.acct, c.month)), c0);
     if (!Array.isArray(pl) || pl.length < 4) fail('pre-lock checks missing'); if (c0.bad && pl.find(x => /mistakes/.test(x.t)).ok) fail('pre-lock let a month with mistakes pass');
+    // ages, case files and the close checklist
+    const cs = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const B = JSON.parse(A.board(false)); const t = B.todo[0];
+      const x = JSON.parse(A.saveCase(JSON.stringify({ key: t.key, acct: t.acct, month: t.month, title: t.text, note: 'Checked with the VA' })));
+      const B2 = JSON.parse(A.board(false)); const CL = JSON.parse(A.checklist(c.acct, c.month));
+      A.saveCase(JSON.stringify({ id: x.id, decision: 'Asked the VA', status: 'closed' })); const B3 = JSON.parse(A.board(false));
+      return { age: t.age, since: t.since, caseOn: B2.todo[0].caseId === x.id, notes: x.notes.length, steps: CL.steps.length, pct: CL.pct, closed: B3.cases.find(y => y.id === x.id).status }; }, c0);
+    if (cs.age !== 0 || !cs.since) fail('age of a new item should be 0 with a first-seen date'); if (!cs.caseOn || cs.notes !== 1) fail('case not linked to its To do line');
+    if (cs.steps !== 7 || cs.pct <= 0 || cs.pct >= 100) fail('close checklist wrong: ' + JSON.stringify(cs)); if (cs.closed !== 'closed') fail('case did not close');
+    await p.goto(base + '/next/index.html#/cases'); await p.waitForSelector('text=Checked with the VA', { timeout: 30000 }).catch(() => {}); await p.waitForSelector('.ant-table-row', { timeout: 30000 });
     // phone: no sideways scroll on Today
     const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail('phone page scrolls sideways: ' + sw);

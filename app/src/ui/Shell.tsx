@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, type TourProps } from 'antd';
-import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, SettingOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, SettingOutlined, FolderOpenOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { classicUrl } from '../engine/bridge';
@@ -46,6 +46,7 @@ export function Shell({ children }: { children: ReactNode }) {
     { key: '/todo', icon: <UnorderedListOutlined />, label: <span>To do {todoN ? <Badge count={todoN} overflowCount={999} style={{ background: board && board.totals.bad ? '#b4271f' : '#b26a00', marginLeft: 6 }} /> : null}</span> },
     { key: '/missing', icon: <FileSearchOutlined />, label: <span>Files missing {missN ? <Badge count={missN} style={{ background: '#56657a', marginLeft: 6 }} /> : null}</span> },
     { key: '/close', icon: <LockOutlined />, label: 'Close months' },
+    { key: '/cases', icon: <FolderOpenOutlined />, label: <span>Cases {board?.cases?.filter(c => c.status !== 'closed').length ? <Badge count={board.cases.filter(c => c.status !== 'closed').length} style={{ background: '#b26a00', marginLeft: 6 }} /> : null}</span> },
     { key: '/rules', icon: <SettingOutlined />, label: 'Rules' },
     { type: 'divider' as const },
     { key: 'classic', icon: <AppstoreAddOutlined />, label: 'Classic screens' },
@@ -54,7 +55,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
   const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
 
-  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/audit': 'Money lines' };
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/audit': 'Money lines' };
   const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
   if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
 

@@ -10,10 +10,11 @@ export default function Today() {
   const { board } = useData(); const nav = useNavigate();
   if (!board) return <Page title="Today" help="Today">{null}</Page>;
   const T = board.totals; const closedPct = T.cells ? Math.round((T.locked / T.cells) * 100) : 0;
-  const bad = board.todo.filter(x => x.type !== 'warn');
+  const bad = board.todo.filter(x => x.type === 'bad'); const cannot = board.todo.filter(x => x.type === 'cannot');
   // the next jobs, most important first: mistakes, cannot audit, missing files, months ready to lock, things to check
   const jobs: { key: string; icon: JSX.Element; title: string; text: string; btn: string; go: () => void; tone: string }[] = [];
-  if (bad.length) jobs.push({ key: 'bad', icon: <WarningOutlined style={{ color: '#b4271f' }} />, title: `Fix ${bad.length} mistake${bad.length > 1 ? 's' : ''}`, text: 'They change the profit. The list says what is wrong and how to fix each one.', btn: 'Open the mistakes', go: () => nav('/todo?type=bad,cannot'), tone: 'bad' });
+  if (bad.length) jobs.push({ key: 'bad', icon: <WarningOutlined style={{ color: '#b4271f' }} />, title: `Fix ${bad.length} mistake${bad.length > 1 ? 's' : ''}`, text: 'They change the profit. The list says what is wrong and how to fix each one.', btn: 'Open the mistakes', go: () => nav('/todo?type=bad'), tone: 'bad' });
+  if (cannot.length) jobs.push({ key: 'cannot', icon: <WarningOutlined style={{ color: '#b4271f' }} />, title: `${cannot.length} month${cannot.length > 1 ? 's' : ''} cannot be audited yet`, text: 'The main report of the month is missing. Ask the VA for it; it is read by itself when it is in Drive.', btn: 'See which', go: () => nav('/todo?type=cannot'), tone: 'bad' });
   if (board.missing.length) jobs.push({ key: 'miss', icon: <FileSearchOutlined style={{ color: '#56657a' }} />, title: `Ask for ${board.missing.length} missing file${board.missing.length > 1 ? 's' : ''}`, text: 'Copy one message for the VAs. Files put in Drive are read by themselves.', btn: 'Open the list', go: () => nav('/missing'), tone: 'grey' });
   if (board.ready.length) jobs.push({ key: 'lock', icon: <LockOutlined style={{ color: '#1d4f91' }} />, title: `Lock ${board.ready.length} clean month${board.ready.length > 1 ? 's' : ''}`, text: 'They have no mistakes. Locking stops their numbers changing silently.', btn: 'See them', go: () => nav('/close'), tone: 'blue' });
   const warn = board.todo.filter(x => x.type === 'warn');
@@ -28,7 +29,7 @@ export default function Today() {
     <Page title="Today" help="Today" sub={<>Months {board.months.map(monthName).join(', ')} · {board.accounts.length} account{board.accounts.length === 1 ? '' : 's'} · numbers from the audit engine {board.version}</>}>
       <Row gutter={[16, 16]} data-tour="kpis">
         {kpi('Profit (months shown)', money(T.profit), T.profit < 0 ? '#b4271f' : '#1c7a44', '/board', 'Click for the board')}
-        {kpi('Mistakes', T.bad, T.bad ? '#b4271f' : '#1c7a44', '/todo?type=bad,cannot', T.bad ? 'Fix first' : 'None')}
+        {kpi('Mistakes', bad.length, bad.length ? '#b4271f' : '#1c7a44', '/todo?type=bad', bad.length ? 'Fix first' : 'None')}
         {kpi('To check', T.warn, T.warn ? '#b26a00' : '#1c7a44', '/todo?type=warn', 'Look and decide')}
         {kpi('Files missing', board.missing.length, board.missing.length ? '#56657a' : '#1c7a44', '/missing', 'Ask the VA')}
       </Row>

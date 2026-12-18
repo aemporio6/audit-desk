@@ -21,6 +21,8 @@ export const NEW_HELP: Record<string, [string, string, string]> = {
   'Close months': ['Months ready to lock, months that must be fixed first, and months already locked.', 'Press Lock (or Lock all clean). The tool runs the checks first and shows them; only months that pass are locked.', 'A locked month can only change through an adjustment with a reason.'],
   'Money lines': ['Every money line of this account-month with the file, tab and row it came from.', 'Filter by kind, search an order, sort by amount. Totals at the bottom must equal the audit.', 'A red check means the lines do not add up to the audit – tell Claude.'],
   'Rules': ['The limits and days the tool works by: small-amount rule and month-end calendar.', 'Set them once and press Save rules. The lists are worked out again at once.', 'Mistakes never clear by the rule. Every change is kept in the change log.'],
+  'Cases': ['Items that needed a decision, with the evidence, the decision, who and when.', 'Open a case from a To do line (+ Case). Add notes; close it with a decision.', 'Notes are never deleted. An open case stops the month from being fully closed.'],
+  'Close checklist': ['The 7 steps a month needs before it is closed, ticked by the tool itself.', 'Red steps say what is missing. Fix them in order; the bar shows how far the month is.', 'Bank / Wise statement is needed to prove the money really arrived.'],
   'Proof checks': ['The ledger lines added up and compared with the audit numbers.', 'All green = every pound is explained by a file row.', 'Red = a difference to look at.'],
 };
 

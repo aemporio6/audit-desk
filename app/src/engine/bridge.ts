@@ -6,18 +6,20 @@
 export type Pence = number;
 export interface Account { id: string; name: string; platform: string; va: string }
 export interface Cell { acct: string; month: string; status: 'lock' | 'red' | 'amber' | 'green'; profit: Pence; bad: number; warn: number; missing: string[]; locked: boolean }
-export interface Todo { n: number; type: 'cannot' | 'bad' | 'warn'; acct: string; acctName: string; month: string; text: string; how: string; money: Pence; va: string }
+export interface Todo { key?: string; since?: string; age?: number; caseId?: string; n: number; type: 'cannot' | 'bad' | 'warn'; acct: string; acctName: string; month: string; text: string; how: string; money: Pence; va: string }
 export interface Missing { acct: string; acctName: string; month: string; need: string[]; va: string; due?: string; lateDays?: number }
 export interface Cleared { acct: string; acctName: string; month: string; text: string; money: Pence; rule: string }
 export interface Mat { on: boolean; line: Pence; monthPct: number }
 export interface Cal { files: number; review: number; lock: number }
 export interface Check { t: string; ok: boolean }
-export interface Board { accounts: Account[]; months: string[]; cells: Cell[]; todo: Todo[]; missing: Missing[]; ready: { acct: string; month: string; due?: string; lateDays?: number }[]; cleared?: Cleared[]; mat?: Mat; cal?: Cal; today?: string; blocked: { acct: string; month: string }[]; locked: { acct: string; month: string }[]; totals: { profit: Pence; bad: number; warn: number; missing: number; cells: number; locked: number; open: number }; version: string; at: string }
+export interface Case { id: string; key?: string; acct: string; month: string; title: string; money?: Pence; decision?: string; status?: 'open' | 'closed'; owner?: string; created: string; by: string; updated?: string; notes: { at: string; by: string; t: string }[] }
+export interface Checklist { steps: { k: string; t: string; ok: boolean; how: string }[]; pct: number }
+export interface Board { accounts: Account[]; months: string[]; cells: Cell[]; todo: Todo[]; missing: Missing[]; ready: { acct: string; month: string; due?: string; lateDays?: number }[]; cleared?: Cleared[]; cases?: Case[]; mat?: Mat; cal?: Cal; today?: string; blocked: { acct: string; month: string }[]; locked: { acct: string; month: string }[]; totals: { profit: Pence; bad: number; warn: number; missing: number; cells: number; locked: number; open: number }; version: string; at: string }
 export interface LedgerLine { n: number; t: string; amt: Pence; file: string; tab: string; row: number | null; order: string; date: string; what: string }
 export interface Ledger { key: string; lines: LedgerLine[]; ok: boolean; checks: { name: string; ok: boolean; want?: Pence; got?: Pence }[] }
 export interface Guide { pages: Record<string, { what: string; steps: string[] } | null>; sections: Record<string, string[]>; buttons: Record<string, string[]>; fields: Record<string, string>; viewNames: Record<string, string> }
 
-interface Api { ready: () => boolean; stamp?: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string }
+interface Api { ready: () => boolean; stamp?: () => number; version: () => string; board: (all: boolean) => string; ledger: (a: string, m: string) => string; guide: () => string; preLock: (a: string, m: string) => string; lock: (a: string, m: string, note: string) => Promise<string>; setPrefs: (o: string) => string; checklist?: (a: string, m: string) => string; saveCase?: (o: string) => string }
 declare const __BUILD__: string;
 type W = Window & { AD_API?: Api };
 let frame: HTMLIFrameElement | null = null;
@@ -51,6 +53,8 @@ export const getLedger = async (acct: string, month: string) => parse<Ledger | n
 export const getGuide = async () => parse<Guide>((await engine()).guide());
 export const preLock = async (a: string, m: string) => parse<Check[]>((await engine()).preLock(a, m));
 export const lockMonth = async (a: string, m: string, note: string) => parse<{ ok: boolean; why?: string[] }>(await (await engine()).lock(a, m, note));
+export const getChecklist = async (a: string, m: string) => { const e = await engine(); return e.checklist ? parse<Checklist>(e.checklist(a, m)) : null; };
+export const saveCase = async (c: Partial<Case> & { note?: string }) => { const e = await engine(); if (!e.saveCase) throw new Error('Update the classic tool first'); return parse<Case>(e.saveCase(JSON.stringify(c))); };
 export const setRules = async (o: { mat?: Mat; cal?: Cal }) => parse<{ ok: boolean; why?: string[] }>((await engine()).setPrefs(JSON.stringify(o)));
 
 // opens a screen of the classic tool (for jobs not yet moved to the new screens)

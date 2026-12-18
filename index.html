@@ -1105,7 +1105,7 @@ if (typeof module !== 'undefined') module.exports = AD;
 
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = '3.21.1';
+const APPV = '3.22.0';
 const READ_VER = '3.9.1'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6757,5 +6757,34 @@ Object.assign(window.AD_API, {
 
 // v3.21.1 — the new screens ask "has anything changed?" every few seconds; every change of the data moves this stamp
 window.AD_STAMP = 1; { const _inv = invalidate; invalidate = function () { window.AD_STAMP = (window.AD_STAMP || 0) + 1; return _inv.apply(this, arguments); }; }
+
+/* v3.22 — Stage 2: every open item has an age (first seen), case files for items that need a decision, and a close checklist
+   per account-month. Kept in K.prefs (saved and synced like the other settings). */
+function itemKey(x) { const t = String(x.text || x.t || '').replace(/<[^>]+>/g, '').replace(/\d+(\.\d+)?/g, '#').slice(0, 80); return [x.type || x.s, x.acct || (x.a && x.a.id), x.month || x.m, t].join('|'); }
+function caseList() { return (K.prefs.cases || []); }
+function closeChecklist(acct, m) { const A = getAudit(acct, m); let C = null; try { C = controlModel(); } catch (e) { } const r = C && C.cell[acct + '|' + m];
+  const items = (C ? C.todo : []).filter(x => x.a.id === acct && x.m === m); const open = caseList().filter(c => c.acct === acct && c.month === m && c.status !== 'closed');
+  let led = null; try { led = ledger(acct + '|' + m); } catch (e) { }
+  const st = [
+    { k: 'files', t: 'All files are in', ok: !!(A && A.sums && !A.error) && !(r && (r.missing || []).length), how: r && (r.missing || []).length ? 'Missing: ' + r.missing.join(', ') : '' },
+    { k: 'bad', t: 'No mistakes left', ok: !(r && r.bad), how: r && r.bad ? r.bad + ' mistake(s) on the To do list' : '' },
+    { k: 'warn', t: 'Things to check are looked at', ok: !items.some(x => x.s === 'warn'), how: items.filter(x => x.s === 'warn').length ? items.filter(x => x.s === 'warn').length + ' still to check' : '' },
+    { k: 'cases', t: 'No open cases', ok: !open.length, how: open.length ? open.length + ' case(s) open' : '' },
+    { k: 'ledger', t: 'Every money line adds up (ledger proof)', ok: !!(led && led.ok), how: led && !led.ok ? 'A proof check differs' : '' },
+    { k: 'bank', t: 'Payouts found in the bank / Wise statement', ok: !!(r && r.stm), how: r && !r.stm ? 'Add the bank or Wise statement of this month' : '' },
+    { k: 'lock', t: 'Month locked', ok: !!K.locks[acct + '|' + m], how: '' },
+  ]; return { steps: st, pct: Math.round(100 * st.filter(x => x.ok).length / st.length) }; }
+Object.assign(window.AD_API, {
+  board: (() => { const _b = window.AD_API.board; return all => { const B = JSON.parse(_b(all)); try { const seen = K.prefs.seen = K.prefs.seen || {}, today = new Date().toISOString().slice(0, 10); let added = 0;
+    B.todo.forEach(x => { const k = itemKey(x); if (!seen[k]) { seen[k] = today; added++; } x.key = k; x.since = seen[k]; x.age = Math.max(0, Math.round((new Date(today) - new Date(seen[k])) / 864e5)); const c = caseList().find(c => c.key === k && c.status !== 'closed'); if (c) x.caseId = c.id; });
+    if (added) { const live = new Set(B.todo.map(x => x.key)); Object.keys(seen).forEach(k => { if (!live.has(k) && seen[k] < AD.addMonths(thisMonth(), -6) + '-01') delete seen[k]; }); save('prefs'); }
+    B.cases = caseList();
+  } catch (e) { logErr(e, 'api ages'); } return JSON.stringify(B); }; })(),
+  checklist: (acct, m) => JSON.stringify(closeChecklist(acct, m)),
+  saveCase: o => { const c = JSON.parse(o); const L = K.prefs.cases = K.prefs.cases || []; const who = K.prefs.owner || K.prefs.viewAs || 'Owner', now = new Date().toISOString();
+    let x = L.find(y => y.id === c.id); if (!x) { x = { id: 'c' + Date.now().toString(36), created: now, by: who, notes: [] }; L.unshift(x); }
+    ['key', 'acct', 'month', 'title', 'money', 'decision', 'status', 'owner'].forEach(f => { if (c[f] !== undefined) x[f] = c[f]; });
+    if (c.note) x.notes.push({ at: now, by: who, t: String(c.note).slice(0, 2000) }); x.updated = now; save('prefs'); changeLog('case', (x.acct || '') + ' ' + (x.month || ''), null, x.title + ' → ' + (x.status || 'open') + (x.decision ? ' (' + x.decision + ')' : ''), 'case file'); invalidate(); return JSON.stringify(x); },
+});
 </script>
 </body></html>
