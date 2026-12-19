@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.40.2";
+const APPV = "3.41.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -720,6 +720,11 @@ function stockReport() {
 
 // ---------- screenshot compare ----------
 const SHOT_FIELDS = [['sales', 'Total sales (incl. postage)'], ['qty', 'Quantity sold'], ['costs', 'Total selling costs'], ['ins', 'Insertion fees'], ['fvf', 'Final value fees'], ['reg', 'Regulatory operating fee'], ['ads', 'Promoted Listings fees'], ['intl', 'International fee'], ['cred', 'Fee credits'], ['post', 'Postage labels'], ['sub', 'Store subscription']];
+/* v3.41 — eBay's own view (Seller Hub, = the owner's HISAB "According to eBay"): sales of the Orders report − selling costs − cost of goods.
+   Golden check: Bizmart Jun −24.25, Jul and Aug from the same rule. Shown next to the money view; the difference is explained. */
+function ebayView(A) { try { if (!A || A.kind !== 'ebay' || !A.orMatch || !A.orMatch.totals) return null; const T = A.orMatch.totals, cur = Object.keys(T); if (cur.length !== 1 || cur[0] !== 'GBP') return null;
+  const z = k => (A.sums && A.sums[k]) || 0; const costs = z('insertion') + z('fvf') + z('inad') + z('below') + z('reg') + z('ads') + z('intl') - (z('feeCredits') + z('adsCredit') + z('fvfCreditStandalone')) + z('postage') + z('subscription') + z('otherFees');
+  const sales = T.GBP, cogs = A.cogs || 0, profit = sales - costs - cogs; return { sales, costs, cogs, profit, diff: (A.profit || 0) - profit, refunds: z('refunds'), claims: z('claims'), holds: z('holds'), cashGross: z('gross') }; } catch (e) { return null; } }
 function shotCompare(A, s) {
   const z = k => A.sums[k] || 0, tot = A.orMatch ? Object.values(A.orMatch.totals).reduce((x, y) => x + y, 0) : null;
   const ours = { sales: z('gross'), qty: A.orMatch ? A.orMatch.qty * 100 : z('units') * 100, ins: z('insertion'), fvf: z('fvf') + z('inad') + z('below'), reg: z('reg'), ads: z('ads'), intl: z('intl'), cred: -(z('feeCredits') + z('adsCredit') + z('fvfCreditStandalone')), post: z('postage'), sub: z('subscription') };
@@ -5861,14 +5866,15 @@ window.AD_API = {
       const D = crData(), C = D.C; const acc = a => ({ id: a.id, name: a.name || a.id, platform: a.Platform || a.platform || '', va: a.va || '' });
       const col = r => r.locked ? 'lock' : r.bad ? 'red' : (r.warn || (r.missing || []).length) ? 'amber' : 'green';
       const cells = Object.values(C.cell).filter(r => C.months.includes(r.m)).map(r => { const sp = C.sv[r.a.id + '|' + r.m];
-        return { acct: r.a.id, month: r.m, status: col(r), profit: Math.round(sp != null ? sp : (r.A.profit || 0)), bad: r.bad || 0, warn: r.warn || 0, missing: (r.missing || []).map(String), locked: !!r.locked, noCost: r.A.nCostMissing || 0, sold: (r.A.costKnown || 0) + (r.A.nCostMissing || 0) }; });
+        return { acct: r.a.id, month: r.m, status: col(r), profit: Math.round(sp != null ? sp : (r.A.profit || 0)), bad: r.bad || 0, warn: r.warn || 0, missing: (r.missing || []).map(String), locked: !!r.locked, noCost: r.A.nCostMissing || 0, sold: (r.A.costKnown || 0) + (r.A.nCostMissing || 0), ebayProfit: (() => { const e = ebayView(r.A); return e ? Math.round(e.profit) : null; })() }; });
       const todo = D.todo.map((x, i) => ({ n: i + 1, type: x.type, acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, text: String(x.t || ''), how: String(x.how || ''), money: Math.round(x.money || 0), va: x.a.va || '' }));
       const missing = D.mf.map(x => ({ acct: x.a.id, acctName: x.a.name || x.a.id, month: x.m, need: (x.need || []).map(String), va: x.a.va || '' }));
       const km = r => ({ acct: r.a.id, month: r.m });
       return JSON.stringify({ accounts: C.accts.map(acc), months: C.months, cells, todo, missing, ready: D.ready.map(km), blocked: D.blocked.map(km), locked: D.locked.map(km), totals: C.T, version: APPV, at: new Date().toISOString() });
     } finally { S.showOld = was; } },
   ledger: (acct, month) => { const key = acct + '|' + month; const G = ledger(key); if (!G) return 'null';
-    return JSON.stringify({ key, ok: !!G.ok, checks: (G.checks || []).map(c => ({ name: String(c.k || ''), ok: !!c.ok, want: Math.round(c.audit || 0), got: Math.round(c.ledger || 0) })),
+    const EV = (() => { try { return ebayView(getAudit(acct, month)); } catch (e) { return null; } })();
+    return JSON.stringify({ key, ok: !!G.ok, ebay: EV, checks: (G.checks || []).map(c => ({ name: String(c.k || ''), ok: !!c.ok, want: Math.round(c.audit || 0), got: Math.round(c.ledger || 0) })),
       lines: G.lines.map((l, i) => ({ n: i + 1, t: l.t, amt: Math.round(l.amt || 0), file: l.file || '', tab: l.tab || '', row: l.row == null ? null : +l.row, order: String(l.order || ''), date: String(l.date || ''), what: String(l.what || '') })) }); },
   guide: () => JSON.stringify({ pages: PAGE_GUIDE, sections: SECTION_HELP, buttons: HELPX, fields: FIELDX, viewNames: VIEW_NAME })
 };

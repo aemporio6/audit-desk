@@ -38,6 +38,10 @@ export default function LedgerPage() {
         </Card>}
         {BR && <Card style={{ marginBottom: 16 }} title={<span>From profit to money in the bank<HelpDot k="From profit to money in the bank" /></span>} extra={BR.check ? <Tag color="success">adds up</Tag> : <Tag color="error">does not add up</Tag>}><Waterfall b={BR} /></Card>}
         <Card style={{ marginBottom: 16 }} title={<span>Proof checks<HelpDot k="Proof checks" /></span>}>
+          {G.ebay && <Card size="small" style={{ marginBottom: 12, borderColor: Math.abs(G.ebay.diff) > 100 ? '#e0a100' : '#1c7a44' }} title="eBay's own view (Seller Hub) – the same rule as your HISAB “According to eBay”">
+            <Typography.Paragraph style={{ fontSize: 15, margin: 0 }}>Sales in the Orders report <b>{money(G.ebay.sales)}</b> − selling costs <b>{money(G.ebay.costs)}</b> − cost of goods <b>{money(G.ebay.cogs)}</b> = <b style={{ fontSize: 17 }}>{money(G.ebay.profit)}</b></Typography.Paragraph>
+            {Math.abs(G.ebay.diff) > 100 ? <Typography.Paragraph type="secondary" style={{ margin: '6px 0 0' }}>The profit from money paid is {money(G.ebay.profit + G.ebay.diff)}, {money(Math.abs(G.ebay.diff))} {G.ebay.diff > 0 ? 'more' : 'less'}. Why: eBay's view counts every order sold this month; the money view counts what eBay paid this month (sales {money(G.ebay.cashGross)}), takes off refunds {money(G.ebay.refunds)} and claims {money(G.ebay.claims)}, and moves orders paid in another month.</Typography.Paragraph> : <Typography.Paragraph type="secondary" style={{ margin: '6px 0 0' }}>Same as the profit from money paid.</Typography.Paragraph>}
+          </Card>}
           {G.ok ? <Alert type="success" showIcon message="Every pound is explained: the lines add up to the audit numbers." /> : <Alert type="error" showIcon message="The lines do not add up to the audit – see the red check." />}
           <Table size="small" style={{ marginTop: 12 }} pagination={false} rowKey="name" dataSource={G.checks} columns={[
             { title: 'Check', dataIndex: 'name' }, { title: 'From the lines', dataIndex: 'got', align: 'right', render: v => money(v ?? 0) },
