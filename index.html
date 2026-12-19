@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.3";
+const APPV = "3.43.4";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -516,6 +516,8 @@ function latestMonth(acctId) { const m = FILES.flatMap(f => f.parts).filter(q =>
 function siblings(f) { const placed = f.parts.filter(p => !p.waiting && p.acct && p.acct !== '*' && ['va_sheet', 'ae_refunds'].includes(p.kind)); if (!placed.length) return 0; const c = {}; placed.forEach(p => c[p.acct] = (c[p.acct] || 0) + 1); const a = Object.entries(c).sort((x, y) => y[1] - x[1])[0][0]; let n = 0; f.parts.forEach(p => { if (p.waiting && ['va_sheet', 'ae_refunds'].includes(p.kind)) { p.acct = a; p.waiting = false; p.placedBy = 'other tabs of the same file belong to it'; n++; } }); return n; }
 function replaceWaiting() {
   let ch = 0;
+  /* v3.43.4 — the owner's saved choice is put back on any tab still waiting (also after a read by an older copy of the tool) */
+  FILES.forEach(f => { let c = false; f.parts.forEach(p => { if ((p.waiting || !p.acct) && !p.ignored && typeof pickUse === 'function' && pickUse(f, p)) { c = true; ch++; } }); if (c) DB.put('files', f.id, f).catch(() => { }); });
   FILES.forEach(f => f.parts.forEach(p => { if (p.monthGuess && p.acct) { const m = latestMonth(p.acct); if (m && m !== p.month) { p.month = m; p.monthGuess = false; ch++; DB.put('files', f.id, f); } } }));
   // pictures and statements without a seller ID go to the account whose eBay reports sit in the same folder
   FILES.forEach(f => { if (!f.path) return; f.parts.filter(p => ['screenshot', 'pdf', 'stmt_image'].includes(p.kind) && (p.waiting || p.placedBy === 'best guess') && !p.userSet).forEach(p => {
@@ -1524,7 +1526,7 @@ window.addEventListener('unhandledrejection', e => logErr(e.reason, 'promise'));
   try {
     await loadAll();
     try { const h = await DB.get('kv', 'fsroot'); if (h && h.queryPermission) FS.root = h; } catch (e) { }
-    repairOrphans(); autoMerge(); await archiveOld();
+    repairOrphans(); autoMerge(); try { replaceWaiting(); } catch (e) { logErr(e, 'start picks'); } await archiveOld();
     if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
   } catch (e) { logErr(e, 'start'); }
   render(); window.AD_BOOTED = true; if (RO.on) toast('Audit Desk is already open in another tab. This tab only shows the numbers; work in the other tab, or close it and reload this one.');
