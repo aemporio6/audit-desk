@@ -2,6 +2,7 @@ import { Input, Select, Space, Tag, Button, Dropdown, Tooltip, message, Grid, Ba
 import { SearchOutlined, SaveOutlined, ClearOutlined, FilterOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { AddRow, KEY_KIND, listValues, useLists } from './AddNew';
 
 // One filter bar for every table: dropdowns built from the data (with counts), a search box, chips that say what is filtered
 // (× clears one), the filter kept in the address (Back/Forward and links keep it), and saved views per screen.
@@ -22,6 +23,7 @@ export function match<T>(rows: T[], f: FilterState, get: Record<string, (r: T) =
 }
 
 export function FilterBar({ screen, defs, f, total, shown }: { screen: string; defs: FilterDef[]; f: ReturnType<typeof useFilters>; total: number; shown: number }) {
+  const lists = useLists();
   const [q, setQ] = useState(f.state.q?.[0] || ''); const phone = Grid.useBreakpoint().md === false; const [open, setOpen] = useState(false);
   useEffect(() => { const t = setTimeout(() => f.set('q', q ? [q] : []), 250); return () => clearTimeout(t); }, [q]);
   const viewsKey = 'ad4-views-' + screen;
@@ -36,7 +38,8 @@ export function FilterBar({ screen, defs, f, total, shown }: { screen: string; d
         {(!phone || open) && defs.map(d => (
           <Select key={d.key} mode="multiple" allowClear maxTagCount="responsive" placeholder={d.label} aria-label={d.label} style={{ minWidth: phone ? 'calc(100vw - 70px)' : d.width ?? 170 }}
             value={f.state[d.key] || []} onChange={(v: string[]) => f.set(d.key, v)} optionFilterProp="label"
-            options={d.options.map(o => ({ value: o.value, label: o.label, title: o.label, desc: o.count }))}
+            options={withLists(d, lists).map(o => ({ value: o.value, label: o.label, title: o.label, desc: o.count }))}
+            dropdownRender={KEY_KIND[d.key] ? (menu => <>{menu}<AddRow kind={KEY_KIND[d.key]} /></>) : undefined} popupMatchSelectWidth={false} dropdownStyle={KEY_KIND[d.key] ? { minWidth: 360 } : undefined}
             optionRender={o => <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>{o.label}</span>{o.data.desc != null && <span style={{ color: '#7a8796' }}>{o.data.desc as number}</span>}</div>} />
         ))}
         {(!phone || open) && <Tooltip title="Keep this filter as a named view on this device"><Button icon={<SaveOutlined />} onClick={save}>Save view</Button></Tooltip>}
@@ -55,3 +58,9 @@ export const optionsOf = <T,>(rows: T[], get: (r: T) => string, label?: (v: stri
   const m = new Map<string, number>(); rows.forEach(r => { const v = get(r); if (v) m.set(v, (m.get(v) || 0) + 1); });
   return [...m.entries()].sort((a, b) => (label ? label(a[0]) : a[0]).localeCompare(label ? label(b[0]) : b[0])).map(([value, count]) => ({ value, label: label ? label(value) : value, count }));
 };
+
+// every VA, team, company and platform known to the tool is in its filter (with 0 when no row has it yet), not only the ones in the table
+function withLists(d: FilterDef, lists: ReturnType<typeof useLists>) {
+  const k = KEY_KIND[d.key]; if (!k || k === 'account' || !lists) return d.options;
+  const have = new Set(d.options.map(o => o.value)); return [...d.options, ...listValues(lists, k).filter(v => v && !have.has(v)).map(v => ({ value: v, label: v, count: 0 }))];
+}
