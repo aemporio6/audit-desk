@@ -108,13 +108,13 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const steps: TourProps['steps'] = useMemo(() => (TOURS[sel] || []).filter(s => typeof document !== 'undefined').map(s => ({ title: s.title, description: s.text, target: () => document.querySelector(s.sel) as HTMLElement })), [sel, tour]);
 
-  const brand = <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px 10px' }}><img src={APP_LOGO} alt="Audit Desk logo" width={34} height={34} style={{ borderRadius: MAIN_HOST ? 17 : 7 }} /><Typography.Text strong style={{ fontSize: 19 }}>Audit Desk</Typography.Text></div>;
+  const brand = <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px 10px' }}><img src={APP_LOGO} alt="Audit Desk logo" width={MAIN_HOST ? 46 : 34} height={MAIN_HOST ? 46 : 34} style={{ borderRadius: MAIN_HOST ? 17 : 7 }} /><Typography.Text strong style={{ fontSize: 19 }}>Audit Desk</Typography.Text></div>;
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
       {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>{brand}{menu}
         <div style={{ padding: '18px 20px 14px', color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
-      <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={APP_LOGO} alt="" width={26} height={26} style={{ borderRadius: MAIN_HOST ? 13 : 6 }} />Audit Desk</span>}>{menu}</Drawer>
+      <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={APP_LOGO} alt="" width={MAIN_HOST ? 36 : 26} height={MAIN_HOST ? 36 : 26} style={{ borderRadius: MAIN_HOST ? 13 : 6 }} />Audit Desk</span>}>{menu}</Drawer>
       <Layout>
         <Header style={{ paddingInline: phone ? 10 : undefined, position: 'sticky', top: 0, zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee') }}>
           {phone && <Button aria-label="Menu" icon={<MenuOutlined />} onClick={() => setDrawer(true)} />}

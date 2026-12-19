@@ -12,7 +12,7 @@ export const APP_LOGO = MAIN_HOST ? '../icons/audit-a.svg' : '../icons/icon-192.
 export function setFavicon() {
   try {
     document.querySelectorAll('link[rel="icon"],link[rel="apple-touch-icon"]').forEach(l => l.remove());
-    const l = document.createElement('link'); l.rel = 'icon'; l.type = MAIN_HOST ? 'image/svg+xml' : 'image/png'; l.href = APP_LOGO; document.head.appendChild(l);
+    const l = document.createElement('link'); l.rel = 'icon'; l.type = MAIN_HOST ? 'image/svg+xml' : 'image/png'; l.href = MAIN_HOST ? '../icons/audit-a-tab.svg' : APP_LOGO; document.head.appendChild(l);
     const a = document.createElement('link'); a.rel = 'apple-touch-icon'; a.href = MAIN_HOST ? '../icons/icon-a-192.png' : '../icons/icon-192.png'; document.head.appendChild(a);
   } catch { /* keep the default icon */ }
 }
