@@ -18,6 +18,17 @@ srv.listen(0, async () => {
     ok(kept && kept.Team.includes('Team From Tab One') && !kept.Team.includes('Old copy'), 'an old copy in the second tab does not overwrite the saved data');
     const sv = await p1.evaluate(() => { K.prefs.ocrc = { x: 'y'.repeat(300000) }; K.prefs.seen = { a: 1 }; const v = syncView('prefs'); const out = { ocr: 'ocrc' in v, seen: 'seen' in v, len: JSON.stringify(v).length, keep: !!K.prefs.ocrc }; delete K.prefs.ocrc; return out; });
     ok(!sv.ocr && !sv.seen && sv.len < 250000 && sv.keep, 'device caches (picture text, seen files) are not shared, so settings stay small enough to share ' + JSON.stringify(sv));
+    // sharing with other devices: an older shared copy never wipes newer work here; choices and Drive links from both sides are kept
+    const sy = await p1.evaluate(async () => { const subs = {}; const writes = []; const fake = { doc: path => ({ onSnapshot: (cb) => { subs[path.split('/')[1]] = cb; return () => { }; }, set: async body => { writes.push(path); } }) };
+      K.picks = { 'mine|tab|mkt_orders': { acct: 'a1', at: '2026-12-19T01:00:00Z' } }; K.prefs.driveRoots = [{ id: 'ROOTOLD', name: 'Old' }, { id: 'ROOTNEW', name: 'New link', fromLink: true }]; await save('picks', 'prefs');
+      SYNC.got = new Set(); SYNC.dev = 'dhere'; syncStart(fake); await new Promise(r => setTimeout(r, 50));
+      const snap = (k, data, at) => subs[k]({ fromCache: false, hasPendingWrites: false, exists: true, data: () => ({ data, at, dev: 'dother' }) });
+      snap('prefs', { driveRoots: [{ id: 'ROOTOLD', name: 'Old' }], owner: 'x' }, Date.now() - 864e5);
+      const keptPrefs = K.prefs.driveRoots.some(r => r.id === 'ROOTNEW');
+      SYNC.got = new Set(['prefs']); snap('prefs', { driveRoots: [{ id: 'ROOTOLD', name: 'Old' }], owner: 'y' }, Date.now() + 1000); const keptRoot = K.prefs.driveRoots.some(r => r.id === 'ROOTNEW');
+      snap('picks', { 'theirs|tab|mkt_orders': { acct: 'b2', at: '2026-12-19T02:00:00Z' } }, Date.now()); const both = !!K.picks['mine|tab|mkt_orders'] && !!K.picks['theirs|tab|mkt_orders'];
+      await new Promise(r => setTimeout(r, 900)); SYNC.db = null; return { keptPrefs, keptRoot, both, wrote: writes.length > 0 }; });
+    ok(sy.keptPrefs && sy.keptRoot && sy.both, 'sharing: an older copy does not wipe newer work; Drive links and tab choices from both devices are kept ' + JSON.stringify(sy));
     // when the first tab is closed, a reload makes the other tab the one that saves
     await p1.close(); await p2.reload(); await p2.waitForFunction(() => window.AD_BOOTED, null, { timeout: 30000 });
     ok(await p2.evaluate(() => AD_API.readOnly()) === false, 'after the other tab is closed, a reload saves again');

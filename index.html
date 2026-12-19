@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.42.0";
+const APPV = "3.42.1";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -291,7 +291,7 @@ const DEFAULT_ACC = [
   { id: 'vcom', name: 'VCOM', seller: 'rumi-bazar-eu', aliases: ['BAY-101A', 'VCOM'], Team: 'Team Junaid', Company: '', Platform: 'eBay', Site: ['UK (£)'], type: 'Own stock', va: 'Junaid (VA)', vat: 'Not VAT registered', cf: {} },
   { id: 'com365', name: 'Com365', seller: '', aliases: ['BAY-106', 'Com365'], Team: 'Team Ahsan', Company: '', Platform: 'eBay', Site: ['UK (£)'], type: 'Dropship', va: 'Ahsan (VA)', vat: 'Not VAT registered', cf: {} }
 ];
-const K = { reg: null, acc: null, fields: [], iss: {}, stockIn: [], locks: {}, log: [], shots: {}, views: [], history: {}, prefs: { owner: 'Muhammad Aashiq (Owner)', role: 'Owner', viewAs: 'Owner' }, errors: [], expenses: [], skips: {}, removedSellers: [], offRefunds: {}, returns: {}, people: {}, matches: {}, conflicts: [] };
+const K = { picks: {}, reg: null, acc: null, fields: [], iss: {}, stockIn: [], locks: {}, log: [], shots: {}, views: [], history: {}, prefs: { owner: 'Muhammad Aashiq (Owner)', role: 'Owner', viewAs: 'Owner' }, errors: [], expenses: [], skips: {}, removedSellers: [], offRefunds: {}, returns: {}, people: {}, matches: {}, conflicts: [] };
 const KEYS = Object.keys(K);
 async function loadAll() {
   if (!/[?&]test=1/.test(location.search)) await writerLock();
@@ -398,8 +398,8 @@ const toDataURL = f => new Promise(r => { const fr = new FileReader(); fr.onload
 // decide account + month for each part (from what is inside the file, never the folder name)
 /* v3.40.2 — the owner's choice for a tab (account, month, use) is remembered by file name + tab, so it survives every new read of the file (seen live: WAL ONBUY tabs went back to waiting after a re-read) */
 const pickKey = (f, p) => AD.norm(String(f.name || '').replace(/\.[a-z0-9]+$/i, '')) + '|' + AD.norm(p.sheet || '') + '|' + p.kind;
-function pickSave(f, p) { try { const P = K.prefs.picks = K.prefs.picks || {}; P[pickKey(f, p)] = { acct: p.acct || null, month: p.month || null, use: !p.ignored, at: new Date().toISOString() }; save('prefs'); } catch (e) { } }
-function pickUse(rec, p) { const P = (K.prefs && K.prefs.picks) || {}; const x = P[pickKey(rec, p)]; if (!x) return false; if (x.acct && x.acct !== '*' && !acctById(x.acct)) return false; if (x.acct) { p.acct = x.acct; p.waiting = false; p.placedBy = 'your choice'; p.userSet = true; } if (x.month) { p.month = x.month; p.monthGuess = false; } if (x.use === false) { p.ignored = true; p.needs = null; } return !!x.acct || x.use === false; }
+function pickSave(f, p) { try { K.picks = K.picks || {}; K.picks[pickKey(f, p)] = { acct: p.acct || null, month: p.month || null, use: !p.ignored, at: new Date().toISOString() }; save('picks'); } catch (e) { } }
+function pickUse(rec, p) { const P = Object.assign({}, (K.prefs && K.prefs.picks) || {}, K.picks || {}); const x = P[pickKey(rec, p)]; if (!x) return false; if (x.acct && x.acct !== '*' && !acctById(x.acct)) return false; if (x.acct) { p.acct = x.acct; p.waiting = false; p.placedBy = 'your choice'; p.userSet = true; } if (x.month) { p.month = x.month; p.monthGuess = false; } if (x.use === false) { p.ignored = true; p.needs = null; } return !!x.acct || x.use === false; }
 function place(rec) {
   const h = rec.hint || {};
   rec.parts.forEach(p => {
@@ -1826,7 +1826,7 @@ function driveCard() {
 }
 Object.assign(ACT, {
   driveNow: () => { if (!DRV.busy) toast('Checking Google Drive…', null, 2000); driveSync(true); },
-  driveDel: el => { const i = +el.dataset.i, r = roots()[i]; roots().splice(i, 1); save('prefs'); toast('Removed from Drive list.', () => { roots().splice(i, 0, r); save('prefs'); }); render(); },
+  driveDel: el => { const i = +el.dataset.i, r = roots()[i]; roots().splice(i, 1); K.prefs.rootsGone = [...new Set([...(K.prefs.rootsGone || []), r.id])]; save('prefs'); toast('Removed from Drive list.', () => { roots().splice(i, 0, r); save('prefs'); }); render(); },
   driveAddGo: () => { const id = driveId($('#driveAdd').value); if (!id) { toast('That does not look like a Google Drive link. Copy the link from the Drive address bar.'); return; } if (!roots().some(r => r.id === id)) roots().push({ id, name: 'Drive link' }); save('prefs'); toast('Added. Reading it now.'); driveSync(true); }
 });
 
@@ -1902,11 +1902,13 @@ function syncStart(fixed) {
         const d = snap.data(); if (!d || d.dev === SYNC.dev) return;
         if (first && SAVED_AT[k] && d.at && SAVED_AT[k] > d.at && JSON.stringify(d.data) !== JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; log(`Kept this device's newer ${k}; the shared copy was older.`); syncWrite(k); return; }
         if (JSON.stringify(d.data) === JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; return; }
+        if (k === 'picks') { const L = K.picks || {}, R = d.data || {}, U = Object.assign({}, R); let mine = 0; Object.entries(L).forEach(([x, v]) => { if (!U[x] || String(v.at || '') > String(U[x].at || '')) { U[x] = v; mine++; } }); K.picks = U; SYNC.base[k] = R; DB.put('kv', 'picks', K.picks).catch(() => { }); if (mine) syncWrite('picks'); invalidate(); return; } /* choices from both devices are kept */
+        const keepRoots = k === 'prefs' ? ((K.prefs && K.prefs.driveRoots) || []).slice() : null;
         const keepLocal = k === 'prefs' ? Object.fromEntries(LOCAL_PREFS.filter(x => K.prefs && K.prefs[x] !== undefined).map(x => [x, K.prefs[x]])) : null;
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
         if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], k === 'prefs' ? syncView(k) : K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keepRoots && keepRoots.length) { const R = K.prefs.driveRoots = K.prefs.driveRoots || []; const gone = new Set((K.prefs.rootsGone || [])); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id)) R.push(r); }); } /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -3444,7 +3446,7 @@ async function linkImport() {
     let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
     if (!meta || !meta.id) { DRV.linkOut.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
     let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); }
-    r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (label) r.from = label; r.added = r.added || new Date().toISOString(); r.bad = false;
+    r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== r.id); if (label) r.from = label; r.added = r.added || new Date().toISOString(); r.bad = false;
     await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; }
     DRV.linkOut.push({ what: (meta.title || 'Drive link') + (label ? ' (' + label + ')' : ''), msg: DRV.msg });
   }
@@ -3658,7 +3660,7 @@ async function linkGo(text, hint, label) {
       let meta = null, er = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { er = e; }
       if (!meta || !meta.id) { const k = er ? lnErr(er) : 'denied'; out.push({ name: l.slice(0, 70), msgs: [{ t: 'bad', m: k === 'not_found' ? 'Google says this file does not exist (or the link is cut short). Copy the full link again.' : `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'} (view is enough). The link is kept; press “Refresh” after that.` }] }); pendLinks([{ l, hint, label }]); continue; }
       let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link' }; roots().push(r); }
-      r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (label) r.from = label; if (hint.acct) r.acct = hint.acct; if (hint.month) r.month = hint.month; r.added = r.added || new Date().toISOString(); r.bad = false;
+      r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== r.id); if (label) r.from = label; if (hint.acct) r.acct = hint.acct; if (hint.month) r.month = hint.month; r.added = r.added || new Date().toISOString(); r.bad = false;
       await save('prefs'); DRV.only = id; DRV.hintMonth = hint.month || null; const before = S.results.length;
       try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; }
       const got = S.results.length - before;
@@ -6001,7 +6003,7 @@ Object.assign(window.AD_API, {
     for (const l of links) { const id = driveId(l); if (!id) { out.push({ what: l.slice(0, 60), err: 'Not a Google Drive link. For Dropbox, OneDrive or WeTransfer: download the file and drop it here.' }); continue; }
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
       if (!meta || !meta.id) { out.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
-      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.ro = true; // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
+      let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== r.id); // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
       await save('prefs'); DRV.only = id; try { await driveSync(true); } finally { DRV.only = null; } out.push({ what: meta.title || 'Drive link', msg: String(DRV.msg || '').replace(/<[^>]+>/g, '') }); }
     invalidate(); return JSON.stringify({ out }); },
   files: () => JSON.stringify({ kinds: Object.entries(KIND_LABEL).map(([k, l]) => ({ k, l })), accounts: K.acc.map(a => ({ id: a.id, name: a.name || a.id })),
@@ -6170,7 +6172,7 @@ window.AD_API.startFromFolder = async (defsJ, rootJ) => { if ((K.prefs.viewAs ||
   // 3. a clean start for everything that belonged to the old data
   ['iss', 'locks', 'shots', 'history', 'skips'].forEach(k => { K[k] = Array.isArray(K[k]) ? [] : {}; }); K.adj = []; K.stockIn = []; K.expenses = [];
   ['cases', 'seen', 'agree', 'mcost', 'mcostNo', 'sepShops', 'nightFiles', 'driveLast'].forEach(k => delete K.prefs[k]);
-  K.prefs.driveRoots = [Object.assign({ ro: true, fromLink: true, added: ts }, root)]; FILES.length = 0;
+  K.prefs.rootsGone = [...new Set([...(K.prefs.rootsGone || []), ...roots().filter(x => x.id !== root.id).map(x => x.id)])]; K.prefs.driveRoots = [Object.assign({ ro: true, fromLink: true, added: ts }, root)]; FILES.length = 0;
   if (typeof DRV !== 'undefined') { DRV.seen = {}; await DB.put('kv', 'driveSeen', {}).catch(() => { }); }
   await save(...keepKeys); changeLog('start', 'MASTER EBAY', 'old data set aside at ' + ts, defs.length + ' accounts from the folder', 'owner asked: start from the original folder'); invalidate();
   return JSON.stringify({ ok: true, aside: 'aside_' + ts, accounts: K.acc.length }); };
@@ -6194,7 +6196,7 @@ window.AD_API.fixedAdd = async defJ => { if ((K.prefs.viewAs || 'Owner') !== 'Ow
 // read only the original folder: other Drive links are kept aside (not read); the pattern of paths to leave out can be changed
 window.AD_API.onlyRoot = async (id, skip) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); const r = roots().find(x => x.id === id); if (!r) return JSON.stringify({ ok: false, why: ['Not found'] });
   const others = roots().filter(x => x !== r); K.prefs.rootsAside = [...(K.prefs.rootsAside || []), ...others.map(x => Object.assign({}, x, { asideAt: new Date().toISOString() }))].slice(-50);
-  r.skip = String(skip || ''); r.ro = true; K.prefs.driveRoots = [r];
+  r.skip = String(skip || ''); r.ro = true; K.prefs.rootsGone = [...new Set([...(K.prefs.rootsGone || []), ...roots().filter(x => x.id !== r.id).map(x => x.id)])]; K.prefs.driveRoots = [r];
   await save('prefs'); changeLog('drive', r.name, others.length + ' other links', 'only ' + r.name + (skip ? ' (left out: ' + skip + ')' : ''), 'read only the original folder');
   if (typeof DRV !== 'undefined' && DRV.mcp && !DRV.busy) setTimeout(() => driveSync(true), 0); return JSON.stringify({ ok: true, aside: others.map(x => x.title || x.name) }); };
 // accounts fixed from the original folder stay as they are when an older device (or an old tab) sends its copy:
