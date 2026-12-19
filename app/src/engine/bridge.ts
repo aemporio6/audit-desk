@@ -100,7 +100,7 @@ export const setAgree = async (w: string, m: string, how: string, note = '') => 
 export const setRules = async (o: { mat?: Mat; cal?: Cal }) => parse<{ ok: boolean; why?: string[] }>((await engine()).setPrefs(JSON.stringify(o)));
 
 // opens a screen of the classic tool (for jobs not yet moved to the new screens)
-export const classicUrl = (hash: string) => '../index.html#' + hash;
+export const classicUrl = (hash: string) => '../index.html?classic=1#' + hash; /* on your own address the bare page opens the new screens, so the classic page needs ?classic=1 */
 
 export const money = (p: Pence) => (p < 0 ? '-' : '') + '£' + (Math.abs(p || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const monthName = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 15).toLocaleString('en-GB', { month: 'short', year: 'numeric' }); };
