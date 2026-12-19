@@ -79,6 +79,10 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
       const keep = FILES.indexOf(r1.rec); FILES.splice(keep, 1); const r2 = await intake(new File([csv(7)], 'Pick Order Sheet.csv'), {}); const got = r2.rec.parts[0].acct;
       FILES.splice(FILES.indexOf(r2.rec), 1); K.acc = K.acc.filter(a => a.id !== id); delete K.prefs.picks; return { got, id }; });
     if (pk.got !== pk.id) fail('choice not remembered on a new read: ' + JSON.stringify(pk)); else console.log('PASS the owner’s choice for a tab is kept when the file is read again');
+    // a big file is read in the background worker: the same result as reading it on the page, and the page keeps working meanwhile
+    const wk = await pa.evaluate(async () => { const head = 'Transaction creation date,Type,Order number,Gross transaction amount,Net amount\n'; let body = ''; for (let i = 0; i < 6000; i++) body += `2026-08-${String(1 + i % 28).padStart(2, '0')},Order,${String(10 + i % 80).padStart(2, '0')}-1${String(i).padStart(4, '0')}-${String(10000 + i)},${(i % 50) + 1}.99,${(i % 50)}.50\n`; const buf = new TextEncoder().encode(head + body).buffer;
+      let ticks = 0; const t = setInterval(() => ticks++, 20); const a = await ingestAsync('big.csv', buf); clearInterval(t); const b = AD.ingest('big.csv', buf); return { same: JSON.stringify(a) === JSON.stringify(b), size: buf.byteLength, ticks, worker: !!INGW.w && !INGW.off }; });
+    if (!wk.same || !wk.worker) fail('background reader: ' + JSON.stringify(wk)); else console.log('PASS a big file is read in the background with the same result ' + JSON.stringify(wk));
     // an OnBuy sheet stays a marketplace sheet
     const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
     if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');

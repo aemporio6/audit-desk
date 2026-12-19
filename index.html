@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.41.1";
+const APPV = "3.42.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -346,6 +346,16 @@ function newAccountFromSeller(seller, platform) {
   const a = { id: 'a' + AD.norm(seller), name: seller, seller, aliases: [], Team: '', Company: '', Platform: platform || 'eBay', Site: ['UK (£)'], type: 'Dropship', va: '', vat: 'Not VAT registered', cf: {}, isNew: true };
   K.acc.push(a); save('acc'); log(`New account found in a file: ${seller}`); return a;
 }
+/* v3.42 — big files are read in a background worker (same reader), so the page stays usable while it reads */
+const INGW = { w: null, n: 0, cb: {}, off: false };
+function ingestAsync(name, buf) {
+  if (INGW.off || typeof Worker === 'undefined' || !buf || buf.byteLength < 200000) return Promise.resolve().then(() => AD.ingest(name, buf));
+  try {
+    if (!INGW.w) { INGW.w = new Worker('lib/ingest-worker.js?v=' + APPV); INGW.w.onmessage = e => { const c = INGW.cb[e.data.id]; if (!c) return; delete INGW.cb[e.data.id]; if (e.data.err) c.rej(new Error(e.data.err)); else c.res(e.data.r); }; INGW.w.onerror = () => { INGW.off = true; Object.values(INGW.cb).forEach(c => c.rej(new Error('worker'))); INGW.cb = {}; }; }
+    const id = ++INGW.n; return new Promise((res, rej) => { INGW.cb[id] = { res, rej }; INGW.w.postMessage({ id, name, buf: buf.slice(0) }); setTimeout(() => { if (INGW.cb[id]) { delete INGW.cb[id]; rej(new Error('worker timeout')); } }, 300000); })
+      .catch(e => { if (/worker/.test(String(e && e.message))) return AD.ingest(name, buf); throw e; });
+  } catch (e) { INGW.off = true; return Promise.resolve().then(() => AD.ingest(name, buf)); }
+}
 // Read a File object (or {name,data}) and store it. hint: {acct, month, step}
 async function intake(file, hint = {}, path = '') {
   const buf = await file.arrayBuffer();
@@ -360,14 +370,14 @@ async function intake(file, hint = {}, path = '') {
   if (dup && path && dup.path !== path) { dup.altPaths = [...new Set([...(dup.altPaths || []), path])]; DB.put(FILES.includes(dup) ? 'files' : 'archive', dup.id, dup).catch(() => { }); setTimeout(() => { if (autoMerge()) { invalidate(); render(); } }, 0); }
   if (dup && FILES.includes(dup) && dup.readVer !== READ_VER && !dup._hist) {
     // read again with the newer readers; keep what you chose by hand
-    try { const ing2 = AD.ingest(file.name, buf); const tmp = Object.assign({}, dup, { parts: ing2.parts, hint: Object.assign({}, dup.hint || {}, hint || {}) }); autoMap(tmp); splitByMonth(tmp); place(tmp);
+    try { const ing2 = await ingestAsync(file.name, buf); const tmp = Object.assign({}, dup, { parts: ing2.parts, hint: Object.assign({}, dup.hint || {}, hint || {}) }); autoMap(tmp); splitByMonth(tmp); place(tmp);
       const sig = P => P.map(p => [p.kind, p.month || '', p.count || 0, p.sheet || '', p.acct || ''].join(':')).join('|'); const locked = dup.parts.some(p => K.locks[p.acct + '|' + p.month]);
       if (!locked && sig(tmp.parts) !== sig(dup.parts)) { tmp.parts.forEach(p => { const q = dup.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice' && x.kind === p.kind && (x.userSet || !p.shop)); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } }); dup.parts = tmp.parts; dup.reread = new Date().toISOString(); log(`Read again with the newer reader: ${file.name}`); }
       dup.readVer = READ_VER; await DB.put('files', dup.id, dup).catch(() => { }); replaceWaiting(); return { rec: dup, msgs: describe(dup) }; } catch (e) { logErr(e, 'reread ' + file.name); }
   }
   if (dup) return { rec: dup, dup: true, msgs: [{ t: 'grey', m: `“${file.name}” is already in the tool (same file). Counted once.` }] };
   let ing;
-  try { ing = AD.ingest(file.name, buf); } catch (e) { logErr(e, 'ingest ' + file.name); ing = { name: file.name, type: 'table', parts: [{ kind: 'unknown', label: 'Could not open this file: ' + e.message, sheet: file.name }] }; }
+  try { ing = await ingestAsync(file.name, buf); } catch (e) { logErr(e, 'ingest ' + file.name); ing = { name: file.name, type: 'table', parts: [{ kind: 'unknown', label: 'Could not open this file: ' + e.message, sheet: file.name }] }; }
   const rec = { id, sha256, name: file.name, size: file.size || u8.length, added: new Date().toISOString(), path: path || '', hint, parts: ing.parts, type: ing.type, status: 'ok', readVer: READ_VER };
   if (ing.type === 'image') rec.img = await toDataURL(file);
   if (ing.type === 'pdf' && u8.length < 25e6) rec.raw = await toDataURL(new Blob([u8], { type: 'application/pdf' }));
