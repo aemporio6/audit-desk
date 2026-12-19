@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.40.0";
+const APPV = "3.40.1";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -428,6 +428,7 @@ function place(rec) {
       if (!a && K.prefs && K.prefs.fixedAcc) { p.acct = null; p.waiting = true; p.check = true; p.placedBy = ''; p.platform = onb ? 'OnBuy' : 'Marketplace'; if (!p.month) p.month = guessMonth((p.sheet || '') + ' ' + rec.name) || h.month || null; p.notes.push({ t: 'warn', m: 'Its account is not clear from the folder or file name. Kept aside; choose its account.' }); return; }
       if (!a) { a = newSheetAccount(String(rec.name).replace(/\.[a-z0-9]+$/i, '').replace(/\s*order\s*sheet\s*/i, ' ').trim() || 'Marketplace', onb ? 'OnBuy' : 'Marketplace'); how = 'new account from the file name'; p.newAcct = true; }
       p.acct = a.id; p.placedBy = how; p.platform = onb ? 'OnBuy' : (a.Platform || 'Marketplace');
+      if (!onb && /ebay/i.test(a.Platform || 'eBay') && rec.parts.some(q => q.kind === 'va_sheet')) { p.acct = null; p.waiting = true; p.check = true; p.placedBy = ''; p.platform = 'Marketplace'; if (!p.month) p.month = guessMonth((p.sheet || '') + ' ' + rec.name) || h.month || null; p.notes.push({ t: 'warn', m: `This tab (“${p.sheet || ''}”) is an order sheet of another shop or site (for example a US shop) inside the VA sheet of ${a.name}. It is not counted on ${a.name}. Choose its own account if it should be audited.` }); return; } /* v3.40.1: seen live, Bizmart's “Oct-US” tab became a £7,116 eBay month */
       if (!p.month) p.month = guessMonth((p.sheet || '') + ' ' + rec.name) || h.month || null;
       if (p.newAcct) p.notes.push({ t: 'warn', m: `New account “${a.name}” made for this tab. Rename it or move the tab in the audit if it belongs to another account.` });
     } else if (p.kind === 'unknown') { p.acct = h.acct || '*'; p.notNeeded = true; }
