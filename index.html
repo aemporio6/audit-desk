@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.1";
+const APPV = "3.43.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1916,12 +1916,12 @@ function syncStart(fixed) {
         if (first && SAVED_AT[k] && d.at && SAVED_AT[k] > d.at && JSON.stringify(d.data) !== JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; log(`Kept this device's newer ${k}; the shared copy was older.`); syncWrite(k); return; }
         if (JSON.stringify(d.data) === JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; return; }
         if (k === 'picks') { const L = K.picks || {}, R = d.data || {}, U = Object.assign({}, R); let mine = 0; Object.entries(L).forEach(([x, v]) => { if (!U[x] || String(v.at || '') > String(U[x].at || '')) { U[x] = v; mine++; } }); K.picks = U; SYNC.base[k] = R; DB.put('kv', 'picks', K.picks).catch(() => { }); if (mine) syncWrite('picks'); invalidate(); return; } /* choices from both devices are kept */
-        const keepRoots = k === 'prefs' ? ((K.prefs && K.prefs.driveRoots) || []).slice() : null;
+        const keepRoots = k === 'prefs' ? ((K.prefs && K.prefs.driveRoots) || []).slice() : null; const keepGone = k === 'prefs' ? ((K.prefs && K.prefs.rootsGone) || []).slice() : null;
         const keepLocal = k === 'prefs' ? Object.fromEntries(LOCAL_PREFS.filter(x => K.prefs && K.prefs[x] !== undefined).map(x => [x, K.prefs[x]])) : null;
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
         if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], k === 'prefs' ? syncView(k) : K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keepRoots && keepRoots.length) { const R = K.prefs.driveRoots = K.prefs.driveRoots || []; const gone = new Set((K.prefs.rootsGone || [])); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id)) R.push(r); }); } /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keepRoots) { const gone = new Set([...(K.prefs.rootsGone || []), ...(keepGone || [])]); K.prefs.rootsGone = [...gone]; const R = K.prefs.driveRoots = (K.prefs.driveRoots || []).filter(x => !gone.has(x.id)); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id) && r.added && Date.parse(r.added) > (d.at || 0) - 864e5) R.push(r); }); } /* only a recently added folder/link is kept back; a removed one never returns */ /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -6258,6 +6258,7 @@ window.AD_API.replaceParts = ids => { if ((K.prefs.viewAs || 'Owner') !== 'Owner
 // private tabs or columns kept by an older version (before v3.36) are removed from what is stored
 setTimeout(() => { try { let n = 0; FILES.forEach(f => { const c = privClean(f); if (c) { n += c; DB.put('files', f.id, f).catch(() => { }); } }); if (n) { log(`Private data removed from ${n} kept places`); invalidate(); } } catch (e) { logErr(e, 'private clean'); } }, 8000);
 window.AD_API.readOnly = () => RO.on;
+window.AD_API.dropRoots = idsJ => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false }); const I = new Set(JSON.parse(idsJ)); const before = roots().length; K.prefs.driveRoots = roots().filter(r => !I.has(r.id)); K.prefs.rootsGone = [...new Set([...(K.prefs.rootsGone || []), ...I])]; save('prefs'); return JSON.stringify({ ok: true, removed: before - K.prefs.driveRoots.length }); };
 /* v3.40 — the five old screens for the new screens (P0: everything of the old tool, improved): held money, account health, stock, history, lists */
 const _own = () => (K.prefs.viewAs || 'Owner') === 'Owner';
 window.AD_API.held = () => { const L = allAudits().filter(x => x.A && x.A.cash && x.A.cash.held); return JSON.stringify(L.map(x => ({ acct: x.a.id, acctName: x.a.name, va: x.a.va || '', month: x.m, held: Math.round(x.A.cash.held), orders: Object.keys(x.A.cash.heldOrders || {}).length, list: Object.entries(x.A.cash.heldOrders || {}).slice(0, 200).map(([o, v]) => ({ order: o, amt: Math.round(+v || 0) })) }))); };
