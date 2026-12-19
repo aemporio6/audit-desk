@@ -28,6 +28,11 @@ srv.listen(0, async () => {
       SYNC.got = new Set(['prefs']); snap('prefs', { driveRoots: [{ id: 'ROOTOLD', name: 'Old' }], owner: 'y' }, Date.now() + 1000); const keptRoot = K.prefs.driveRoots.some(r => r.id === 'ROOTNEW'); K.prefs.rootsGone = ['ROOTOLD']; SYNC.got = new Set(['prefs']); snap('prefs', { driveRoots: [{ id: 'ROOTOLD', name: 'Old' }], owner: 'z' }, Date.now() + 2000); const goneStays = !K.prefs.driveRoots.some(r => r.id === 'ROOTOLD');
       snap('picks', { 'theirs|tab|mkt_orders': { acct: 'b2', at: '2026-12-19T02:00:00Z' } }, Date.now()); const both = !!K.picks['mine|tab|mkt_orders'] && !!K.picks['theirs|tab|mkt_orders'];
       await new Promise(r => setTimeout(r, 900)); SYNC.db = null; return { keptPrefs, keptRoot, goneStays, both, wrote: writes.length > 0 }; });
+    const fresh = await p1.evaluate(async () => { const subs = {}; const writes = []; const fake = { doc: path => ({ onSnapshot: cb => { subs[path.split('/')[1]] = cb; return () => { }; }, set: async body => { writes.push(path.split('/')[1]); } }) };
+      SYNC.got = new Set(); for (const k in SAVED_AT) delete SAVED_AT[k]; SYNC.db = null; K.acc = []; await save('acc'); SYNC.dev = 'dfresh'; syncStart(fake); await new Promise(r => setTimeout(r, 50));
+      subs.acc({ fromCache: false, hasPendingWrites: false, exists: true, data: () => ({ data: [{ id: 'real1', name: 'Real Shop' }], at: Date.now() - 864e5, dev: 'dother' }) });
+      await new Promise(r => setTimeout(r, 900)); const got = K.acc.map(a => a.id); SYNC.db = null; return { got, pushedAcc: writes.includes('acc') }; });
+    ok(fresh.got.includes('real1') && !fresh.pushedAcc, 'a fresh device (new address) takes your shared data and never pushes its empty start over it ' + JSON.stringify(fresh));
     ok(sy.keptPrefs && sy.keptRoot && sy.goneStays && sy.both, 'sharing: an older copy does not wipe newer work; Drive links and tab choices from both devices are kept ' + JSON.stringify(sy));
     // when the first tab is closed, a reload makes the other tab the one that saves
     await p1.close(); await p2.reload(); await p2.waitForFunction(() => window.AD_BOOTED, null, { timeout: 30000 });

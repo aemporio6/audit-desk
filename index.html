@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.6";
+const APPV = "3.43.7";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -314,7 +314,7 @@ const AD_ISSUE_KEYS = () => Object.keys(AD.ISSUES);
    (seen live: settings saved while sharing was broken were replaced by an old shared copy, so new links, roots and choices vanished) */
 const SAVED_AT = (() => { try { return JSON.parse(localStorage.getItem('ad-saved-at') || '{}'); } catch (e) { return {}; } })();
 const markSaved = keys => { const t = Date.now(); keys.forEach(k => { SAVED_AT[k] = t; }); try { localStorage.setItem('ad-saved-at', JSON.stringify(SAVED_AT)); } catch (e) { } };
-const save = (...keys) => { if (!RO.on) markSaved(keys); if (typeof syncPush === 'function') syncPush(keys); if (typeof undoMark === 'function' && keys.some(k => k !== 'log' && k !== 'errors')) undoMark(); return Promise.all(keys.map(k => DB.put('kv', k, K[k]).catch(e => logErr(e)))); };
+const save = (...keys) => { if (!RO.on && typeof SYNC !== 'undefined' && SYNC.got) markSaved(keys.filter(k => SYNC.got.has(k))); /* only work done after this device has seen the shared copy counts as newer: a fresh device (new address) never pushes its empty start over your data */ if (typeof syncPush === 'function') syncPush(keys); if (typeof undoMark === 'function' && keys.some(k => k !== 'log' && k !== 'errors')) undoMark(); return Promise.all(keys.map(k => DB.put('kv', k, K[k]).catch(e => logErr(e)))); };
 let _errT = null;
 function errToDrive() { if (typeof IS_GAS === 'undefined' || !IS_GAS) return; clearTimeout(_errT); _errT = setTimeout(() => { try { gasRun('adSetState', 'errors', JSON.stringify({ data: K.errors.slice(0, 20), at: Date.now(), v: APPV, ua: navigator.userAgent, w: innerWidth })); } catch (x) { } }, 3000); }
 function logErr(e, where) { setTimeout(errToDrive, 0); const m = (e && (e.stack || e.message)) || String(e); K.errors.unshift({ at: new Date().toISOString(), where: where || '', m: m.slice(0, 1500) }); K.errors = K.errors.slice(0, 30); DB.put('kv', 'errors', K.errors).catch(() => { }); }
