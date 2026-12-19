@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { money, monthName, type Account, type Cell } from '../engine/bridge';
 import { Page, StatusTag } from './common';
+import { BrandLabel } from '../ui/Brand';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
 
 const BG: Record<string, string> = { green: '#e3f5ea', amber: '#fdf1dc', red: '#fde8e6', lock: '#edf1f6' };
@@ -37,7 +38,7 @@ export default function Board() {
         ]} />
         <Table data-tour="grid" rowKey="id" dataSource={rows} pagination={false} size="middle" scroll={{ x: 220 + board.months.length * 170 }} sticky
           columns={[
-            { title: 'Account', key: 'a', fixed: 'left', width: 220, sorter: (x, y) => x.name.localeCompare(y.name), render: (_, a) => <><Typography.Text strong style={{ fontSize: 16 }}>{a.name}</Typography.Text><br /><Typography.Text type="secondary">{a.platform}{a.va ? ' · VA ' + a.va : ' · no VA'}</Typography.Text></> },
+            { title: 'Account', key: 'a', fixed: 'left', width: 220, sorter: (x, y) => x.name.localeCompare(y.name), render: (_, a) => <><Typography.Text strong style={{ fontSize: 16 }}><BrandLabel text={a.platform}>{a.name}</BrandLabel></Typography.Text><br /><Typography.Text type="secondary">{a.platform}{a.va ? ' · VA ' + a.va : ' · no VA'}</Typography.Text></> },
             ...board.months.map(m => ({ title: monthName(m), key: m, width: 170, render: (_: unknown, a: Account) => { const c = cell.get(a.id + '|' + m); if (!c) return <span style={{ color: '#a9b4c0' }}>–</span>;
               const tip = [c.bad ? `${c.bad} mistake${c.bad > 1 ? 's' : ''}` : '', c.warn ? `${c.warn} to check` : '', c.missing.length ? 'Missing: ' + c.missing.join(', ') : '', c.noCost ? `Profit not final: ${c.noCost} of ${c.sold} sold orders have no cost yet` : '', c.ebayProfit != null && Math.abs(c.ebayProfit - c.profit) > 100 ? `eBay's own view (Seller Hub, like your HISAB): ${money(c.ebayProfit)}` : ''].filter(Boolean).join(' · ') || 'Nothing to do';
               return <Tooltip title={tip}><button onClick={() => nav(`/audit/${encodeURIComponent(a.id)}/${m}`)} aria-label={`${a.name} ${monthName(m)}: ${tip}`} style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%', boxSizing: 'border-box', background: BG[c.status], color: FG[c.status], borderRadius: 8, padding: '8px 10px', border: '1px solid ' + FG[c.status] + '33' }}>

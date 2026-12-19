@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Card, Select, Table, Tag, Typography } from 'antd';
 import { getBoard, money, monthName, type Board } from '../engine/bridge';
 import { useData } from '../engine/data';
+import { SmartSelect } from '../ui/SmartSelect';
 import { Page } from './common';
 
 // Trends: profit per account month by month (older months too), with an alert when profit falls hard or turns to a loss.
@@ -22,7 +23,7 @@ export default function Trends() {
   return (
     <Page title="Trends" help="Trends" sub="Profit month by month. Pick accounts to compare them with the total.">
       {alerts.length > 0 && <Alert type="warning" showIcon style={{ marginBottom: 16 }} message={`${alerts.length} account-month${alerts.length > 1 ? 's' : ''} where profit fell hard or turned to a loss`} description={<ul style={{ margin: 0, paddingLeft: 18 }}>{alerts.slice(0, 8).map((x, i) => <li key={i}><b>{x.a}</b> · {monthName(x.m)}: {x.t}</li>)}</ul>} />}
-      <Card style={{ marginBottom: 16 }} extra={<Select mode="multiple" allowClear maxCount={5} placeholder="Compare accounts (up to 5)" style={{ width: 'min(320px, 55vw)' }} value={pick} onChange={setPick} optionFilterProp="label" options={accs.map(a => ({ value: a.id, label: a.name }))} />} title="Profit per month">
+      <Card style={{ marginBottom: 16 }} extra={<SmartSelect multiple maxCount={5} addable={false} placeholder="Compare accounts (up to 5)" width="min(320px, 55vw)" value={pick} onChange={(v: string[]) => setPick((v || []).slice(0, 5))} options={accs.map(a => ({ value: a.id, label: a.name, text: a.name }))} />} title="Profit per month">
         <svg viewBox={`0 0 ${Wd} ${Ht}`} style={{ width: '100%', height: 'auto' }} role="img" aria-label="Profit per month">
           {[0, 0.25, 0.5, 0.75, 1].map(t => { const v = min + t * (max - min); return <g key={t}><line x1={P} x2={Wd - 10} y1={y(v)} y2={y(v)} stroke="#e3e8ee" /><text x={P - 6} y={y(v) + 4} textAnchor="end" fontSize="12" fill="#5b6877">{money(Math.round(v)).replace('.00', '')}</text></g>; })}
           {min < 0 && <line x1={P} x2={Wd - 10} y1={y(0)} y2={y(0)} stroke="#5b6877" />}

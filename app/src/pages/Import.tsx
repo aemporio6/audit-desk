@@ -7,6 +7,8 @@ import { AddRow } from '../ui/AddNew';
 import { importFile, importLinks, getFiles, setPart, removeFile, monthName, type FilesData, type FileRec, type FilePart, type ImportResult } from '../engine/bridge';
 import { Page } from './common';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
+import { SmartSelect } from '../ui/SmartSelect';
+import { BrandLabel } from '../ui/Brand';
 import { MapDrawer } from '../ui/MapDrawer';
 
 // The importer: takes ANY file – Excel, CSV, Google Sheets, PDF, Word, pictures and screenshots, zip, saved e-mails, JSON –
@@ -94,8 +96,8 @@ export default function Import() {
         ]} />
         {sel.length > 0 && <Space wrap style={{ marginBottom: 12, padding: 10, background: '#f3f6fa', borderRadius: 8, width: '100%' }}>
           <b>{sel.length} selected:</b>
-          <Select value={bAcct} onChange={setBAcct} placeholder="Put under account…" style={{ width: 230 }} showSearch optionFilterProp="label" allowClear options={(D?.accounts ?? []).map(a => ({ value: a.id, label: a.name }))} aria-label="Account for selected" popupMatchSelectWidth={false} dropdownStyle={{ minWidth: 380 }} dropdownRender={menu => <>{menu}<AddRow kind="account" onAdded={(_, id) => { load(); if (id) setBAcct(id); }} /></>} />
-          <Select value={bMonth} onChange={setBMonth} placeholder="Month…" style={{ width: 170 }} allowClear options={months.map(m => ({ value: m, label: monthName(m) }))} aria-label="Month for selected" />
+          <SmartSelect value={bAcct} onChange={(v: string) => { setBAcct(v || undefined); load(); }} placeholder="Put under account…" width={230} list="account" options={(D?.accounts ?? []).map(a => ({ value: a.id, label: a.name, text: a.name }))} aria-label="Account for selected" />
+          <SmartSelect value={bMonth} onChange={(v: string) => setBMonth(v || undefined)} placeholder="Month…" width={170} addable={false} options={months.map(m => ({ value: m, label: monthName(m), text: monthName(m) }))} aria-label="Month for selected" />
           <Button type="primary" disabled={!bAcct && !bMonth} onClick={async () => { let n = 0; for (const k of sel) { const r = rowsAll.find(x => x.rk === k); if (!r || r.acct === '*') continue; const o: Parameters<typeof setPart>[2] = {}; if (bAcct) o.acct = bAcct; if (bMonth) o.month = bMonth; const x = await setPart(r.file.id, r.i, o); if (x.ok) n++; } message.success(`${n} part${n === 1 ? '' : 's'} changed – the audit is worked out again.`); setSel([]); setBAcct(undefined); setBMonth(undefined); load(); reload(); }}>Apply to selected</Button>
           <Button onClick={async () => { let n = 0; for (const k of sel) { const r = rowsAll.find(x => x.rk === k); if (r && r.state === 'check') { const x = await setPart(r.file.id, r.i, { ok: true }); if (x.ok) n++; } } message.success(`${n} marked OK.`); setSel([]); load(); reload(); }}>Mark selected OK</Button>
           <Button type="link" onClick={() => setSel([])}>Clear selection</Button>
@@ -104,11 +106,11 @@ export default function Import() {
           locale={{ emptyText: tab === 'this' ? 'Drop files above – what was read appears here.' : 'No files yet.' }}
           columns={[
             { title: 'File · tab', key: 'f', width: 280, render: (_, r) => <><Typography.Text strong>{r.file.name}</Typography.Text>{r.sheet ? <Typography.Text type="secondary"> · {r.sheet}</Typography.Text> : null}<br /><Typography.Text type="secondary" style={{ fontSize: 13 }}>{r.file.path ? r.file.path + ' · ' : ''}{r.file.added.slice(0, 10)}</Typography.Text></> },
-            { title: 'Read as', key: 'k', width: 200, render: (_, r) => <Tooltip title={r.placedBy ? 'Placed by: ' + r.placedBy : ''}><span>{r.label}</span></Tooltip> },
+            { title: 'Read as', key: 'k', width: 200, render: (_, r) => <Tooltip title={r.placedBy ? 'Placed by: ' + r.placedBy : ''}><span><BrandLabel text={r.label} /></span></Tooltip> },
             { title: 'Rows', dataIndex: 'count', width: 80, align: 'right' },
             { title: 'Account', key: 'a', width: 210, render: (_, r) => r.acct === '*' ? <Typography.Text type="secondary">All accounts</Typography.Text> :
-              <Select value={r.acct || undefined} placeholder="Choose" style={{ width: '100%' }} showSearch optionFilterProp="label" options={(D?.accounts ?? []).map(a => ({ value: a.id, label: a.name }))} onChange={v => change(r, { acct: v })} aria-label="Account" popupMatchSelectWidth={false} dropdownStyle={{ minWidth: 380 }} dropdownRender={menu => <>{menu}<AddRow kind="account" onAdded={(_, id) => { load(); if (id) change(r, { acct: id }); }} /></>} /> },
-            { title: 'Month', key: 'm', width: 150, render: (_, r) => <Select value={r.month || undefined} placeholder="Month" style={{ width: '100%' }} options={[...new Set([r.month, ...months].filter(Boolean))].map(m => ({ value: m, label: monthName(m) }))} onChange={v => change(r, { month: v })} aria-label="Month" /> },
+              <SmartSelect value={r.acct || undefined} placeholder="Choose" list="account" options={(D?.accounts ?? []).map(a => ({ value: a.id, label: a.name, text: a.name }))} onChange={(v: string) => { if (v) { load(); change(r, { acct: v }); } }} aria-label="Account" /> },
+            { title: 'Month', key: 'm', width: 150, render: (_, r) => <SmartSelect value={r.month || undefined} placeholder="Month" addable={false} options={[...new Set([r.month, ...months].filter(Boolean))].map(m => ({ value: m, label: monthName(m), text: monthName(m) }))} onChange={(v: string) => v && change(r, { month: v })} aria-label="Month" /> },
             { title: 'State', key: 's', width: 150, render: (_, r) => <Tooltip title={STATE[r.state]?.tip}><Tag color={STATE[r.state]?.c} style={{ fontSize: 14 }}>{STATE[r.state]?.l ?? r.state}</Tag></Tooltip> },
             { title: 'Use', key: 'u', width: 80, render: (_, r) => <Tooltip title={r.state === 'ignored' ? 'Off: not counted. Switch on to count it.' : 'On: counted in the audit. Switch off to leave it out (it stays in the list).'}><Switch checked={r.state !== 'ignored'} onChange={v => change(r, { use: v })} aria-label="Use this part" /></Tooltip> },
             { title: '', key: 'x', width: 190, render: (_, r) => <Space>

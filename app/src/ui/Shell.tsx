@@ -3,6 +3,8 @@ import { Alert, Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, 
 import { HeartOutlined, PauseCircleOutlined, HistoryOutlined, InboxOutlined, OrderedListOutlined, ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
+import { GlobalSearch } from './GlobalSearch';
+import { APP_LOGO, MAIN_HOST } from './Brand';
 import { classicUrl } from '../engine/bridge';
 
 const { Header, Sider, Content } = Layout;
@@ -106,13 +108,13 @@ export function Shell({ children }: { children: ReactNode }) {
 
   const steps: TourProps['steps'] = useMemo(() => (TOURS[sel] || []).filter(s => typeof document !== 'undefined').map(s => ({ title: s.title, description: s.text, target: () => document.querySelector(s.sel) as HTMLElement })), [sel, tour]);
 
-  const brand = <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px 10px' }}><img src="../icons/icon-192.png" alt="" width={30} height={30} style={{ borderRadius: 7 }} /><Typography.Text strong style={{ fontSize: 19 }}>Audit Desk</Typography.Text></div>;
+  const brand = <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '18px 20px 10px' }}><img src={APP_LOGO} alt="Audit Desk logo" width={34} height={34} style={{ borderRadius: MAIN_HOST ? 17 : 7 }} /><Typography.Text strong style={{ fontSize: 19 }}>Audit Desk</Typography.Text></div>;
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
       {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>{brand}{menu}
         <div style={{ padding: '18px 20px 14px', color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
-      <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title="Audit Desk">{menu}</Drawer>
+      <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={APP_LOGO} alt="" width={26} height={26} style={{ borderRadius: MAIN_HOST ? 13 : 6 }} />Audit Desk</span>}>{menu}</Drawer>
       <Layout>
         <Header style={{ paddingInline: phone ? 10 : undefined, position: 'sticky', top: 0, zIndex: 20, display: 'flex', alignItems: 'center', gap: 8, borderBottom: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee') }}>
           {phone && <Button aria-label="Menu" icon={<MenuOutlined />} onClick={() => setDrawer(true)} />}
@@ -121,6 +123,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Tooltip title="Forward (Alt+→)"><Button aria-label="Forward" icon={<ArrowRightOutlined />} onClick={() => nav(1)} /></Tooltip>
           </Space.Compact>
           {!phone && <Breadcrumb items={crumbs} style={{ marginInlineStart: 12, fontSize: 15 }} />}
+          {!phone && <div style={{ marginInlineStart: 12 }}><GlobalSearch screens={names} width="min(340px, 30vw)" /></div>}
           {stale && board && <Tooltip title="These are the numbers from your last visit. Fresh numbers replace them in a few seconds."><Tag color="processing" style={{ marginInlineStart: 8 }}>Updating… (numbers of {board.at.slice(11, 16)})</Tag></Tooltip>}
           <div style={{ flex: 1 }} />
           {phone ? <Dropdown trigger={['click']} menu={{ items: [
@@ -141,6 +144,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {(TOURS[sel] || []).length > 0 && <Tooltip title="The tool shows you this screen step by step"><Button type="primary" icon={<PlayCircleOutlined />} onClick={() => setTour(true)}>{phone ? '' : 'Show me'}</Button></Tooltip>}
         </Header>
         <Content style={{ padding: phone ? 14 : 28, maxWidth: 1400, width: '100%', margin: '0 auto' }}>
+          {phone && <div style={{ marginBottom: 12 }}><GlobalSearch screens={names} width="100%" /></div>}
           {t && t.bad > 0 && sel !== '/todo' && <div role="status" style={{ marginBottom: 16 }} />}
           {/github\.io$/.test(window.location.hostname) && <Alert type="info" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="This is the BACKUP copy of Audit Desk" description="The main app is audit.moreorderz.com. Use this copy only if the main app has a problem. Both use the same Google Drive data, so work in one copy at a time." action={<Button type="primary" href="https://audit.moreorderz.com/next/">Open the main app</Button>} />}
           {(() => { try { const w =(document.querySelector('iframe[title="Audit engine"]') as HTMLIFrameElement | null)?.contentWindow as unknown as { AD_API?: { readOnly?: () => boolean } } | null; return !!w?.AD_API?.readOnly?.(); } catch { return false; } })() && <Alert type="warning" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="Audit Desk is already open in another tab" description="This tab only shows the numbers and saves nothing, so an old copy can never overwrite your work. Work in the other tab, or close it and press Reload here." action={<Button onClick={() => window.location.reload()}>Reload</Button>} />}

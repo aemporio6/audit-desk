@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a6fd6"/><stop offset="1" stop-color="#0b2a55"/></linearGradient>
+  <path id="r" d="M50 50 m-39 0 a39 39 0 1 1 78 0 a39 39 0 1 1 -78 0"/></defs>
+  <circle cx="50" cy="50" r="48" fill="url(#g)"/>
+  <circle cx="50" cy="50" r="45" fill="none" stroke="#C2A06A" stroke-width="1"/>
+  <circle cx="50" cy="50" r="31" fill="none" stroke="#C2A06A" stroke-opacity=".7" stroke-width=".8"/>
+  <text font-family="Segoe UI,Arial,sans-serif" font-size="6.6" font-weight="700" fill="#E9D9B8"><textPath href="#r" textLength="238" lengthAdjust="spacing">MOREORDERZ • AUDIT DESK • MOREORDERZ • AUDIT DESK •</textPath></text>
+  <g transform="translate(31.5 22) scale(.37)" fill="#fff"><path d="M12 42 L31 36 L37 84 L22 87 Z"/><path d="M37 29 L57 23 L60 81 L44 83 Z"/><path d="M63 15 L85 9 L83 78 L67 80 Z"/></g>
+  <text x="50" y="68.5" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2" fill="#fff">AUDIT</text>
+</svg>

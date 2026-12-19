@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { call, money, type Res, type StockData } from '../engine/bridge';
 import { useData } from '../engine/data';
 import { Page } from './common';
+import { SmartSelect } from '../ui/SmartSelect';
 import { FilterBar, match, useFilters } from '../ui/Filters';
 
 // Stock (old screen, improved): own stock = stock in − sold on eBay (sold units come from the eBay reports by themselves),
@@ -15,7 +16,7 @@ export default function Stock() {
   const f = useFilters(['state']); const st = (r: StockData['rows'][0]) => r.negative ? 'Negative' : r.left === 0 ? 'Sold out' : 'In stock';
   const rows = d?.rows ?? []; const shown = match(rows, f.state, { state: st }, r => r.sku).sort((a, b) => Number(b.negative) - Number(a.negative) || a.sku.localeCompare(b.sku));
   const val = rows.reduce((t, r) => t + Math.max(0, r.value), 0);
-  const save = async () => { const v = await form.validateFields(); const r = await call<Res>('stockAdd', JSON.stringify({ ...v, date: v.date ? v.date.format('YYYY-MM-DD') : undefined, supplier: (v.supplier || [])[0] || '' })); if (!r.ok) { message.error((r.why || ['Not saved']).join(' ')); return; } message.success(`Stock in saved: ${v.qty} × ${v.sku}`); setOpen(false); form.resetFields(); load(); reload(); };
+  const save = async () => { const v = await form.validateFields(); const r = await call<Res>('stockAdd', JSON.stringify({ ...v, date: v.date ? v.date.format('YYYY-MM-DD') : undefined, supplier: (Array.isArray(v.supplier) ? v.supplier[0] : v.supplier) || '' })); if (!r.ok) { message.error((r.why || ['Not saved']).join(' ')); return; } message.success(`Stock in saved: ${v.qty} × ${v.sku}`); setOpen(false); form.resetFields(); load(); reload(); };
   const del = async (i: number) => { const r = await call<Res>('stockDel', i); if (r.ok) { message.success('Removed'); load(); reload(); } };
   return (
     <Page title="Stock" help="Stock" sub="Own stock (SKUs like B4-…, B240-…, and everything an Own stock account sells). Stock in − sold on eBay = left. Sold units come from the eBay reports by themselves."
@@ -57,7 +58,7 @@ export default function Stock() {
           <Row gutter={12}><Col span={12}><Form.Item name="qty" label="Quantity" rules={[{ required: true, message: 'How many?' }]}><InputNumber min={1} style={{ width: '100%' }} /></Form.Item></Col>
             <Col span={12}><Form.Item name="cost" label="Unit cost (£)" rules={[{ required: true, message: 'Cost per unit' }]}><InputNumber min={0} step={0.01} style={{ width: '100%' }} /></Form.Item></Col></Row>
           <Row gutter={12}><Col span={12}><Form.Item name="date" label="Date"><DatePicker style={{ width: '100%' }} /></Form.Item></Col>
-            <Col span={12}><Form.Item name="supplier" label="Supplier (pick or type a new one)"><Select mode="tags" maxCount={1} options={(d?.suppliers ?? []).map(s => ({ value: s, label: s }))} /></Form.Item></Col></Row>
+            <Col span={12}><Form.Item name="supplier" label="Supplier (pick or type a new one)"><SmartSelect options={d?.suppliers ?? []} list="Supplier" noun="supplier" /></Form.Item></Col></Row>
           <Form.Item name="inv" label="Invoice link (optional)"><Input placeholder="https://drive.google.com/…" /></Form.Item>
         </Form>
       </Modal>

@@ -1,5 +1,7 @@
 // New screens (next/): open them on the golden data and check they show exactly the classic tool's numbers, with no errors.
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const http = require('http');
+// logos of marketplaces come from Google's favicon service; offline in the test, a tiny picture stands in for them
+const FAV = r => /google\.com\/s2\/favicons|gstatic\.com/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') }) : r.abort();
 const root = path.join(__dirname, '..'), dir = path.join(__dirname, 'golden/data');
 const T = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
 const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; if (u.endsWith('/')) u += 'index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('content-type', T[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } });
@@ -8,7 +10,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
   try {
     if (!fs.existsSync(path.join(root, 'next/index.html'))) throw new Error('next/ is not built (cd app && npm run build)');
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
-    await p.route('https://**', r => r.abort()); await p.goto(base + '/'); await p.waitForTimeout(1000);
+    await p.route(/^https:\/\//, FAV); await p.goto(base + '/'); await p.waitForTimeout(1000);
     const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
     const classic = await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); return JSON.parse(AD_API.board(false)); }, files);
     await p.goto(base + '/next/index.html#/'); await p.waitForSelector('[data-tour=kpis]', { timeout: 90000 }).catch(async () => { console.log('note: slow start, reloading once'); await p.reload(); await p.waitForSelector('[data-tour=kpis]', { timeout: 120000 }); });
@@ -84,12 +86,12 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     for (const r of ['', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules', 'settings', 'partners']) { await p.goto(base + '/next/index.html#/' + r); await p.waitForSelector('h1', { timeout: 30000 }); await p.waitForTimeout(300);
       if (!(await p.locator('h1 button[aria-label^="What is"]').count())) fail(`screen /${r} has no ⓘ help on its title`); }
     // second open: the last numbers show at once (before the engine is ready), marked as updating
-    { const p2 = await p.context().newPage(); await p2.route('https://**', r => r.abort()); const t = Date.now(); await p2.goto(base + '/next/index.html#/'); await p2.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); const ms = Date.now() - t; const kp2 = await p2.locator('[data-tour=kpis]').innerText(); await p2.close();
+    { const p2 = await p.context().newPage(); await p2.route(/^https:\/\//, FAV); const t = Date.now(); await p2.goto(base + '/next/index.html#/'); await p2.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); const ms = Date.now() - t; const kp2 = await p2.locator('[data-tour=kpis]').innerText(); await p2.close();
       if (!kp2.includes(want)) fail('cached first numbers differ'); console.log('second open: numbers after ' + ms + ' ms'); }
     // speed: from opening to the first numbers
-    { const t0 = Date.now(); const pg = await (await b.newContext()).newPage(); await pg.route('https://**', r => r.abort()); await pg.goto(base + '/next/index.html#/'); await pg.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); console.log('first numbers after ' + (Date.now() - t0) + ' ms (no data, local)'); }
+    { const t0 = Date.now(); const pg = await (await b.newContext()).newPage(); await pg.route(/^https:\/\//, FAV); await pg.goto(base + '/next/index.html#/'); await pg.waitForSelector('[data-tour=kpis]', { timeout: 90000 }); console.log('first numbers after ' + (Date.now() - t0) + ' ms (no data, local)'); }
     // phone: no sideways scroll on Today
-    const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route('https://**', r => r.abort()); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
+    const q = await (await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage(); await q.route(/^https:\/\//, FAV); await q.goto(base + '/next/index.html#/'); await q.waitForTimeout(500);
     for (const r of ['', 'partners', 'settings', 'import', 'board', 'accounts', 'group', 'trends', 'bank', 'fixes', 'todo', 'missing', 'cases', 'close', 'scores', 'rules']) { await q.goto(base + '/next/index.html#/' + r); await q.waitForTimeout(r ? 700 : 1500); const sw = await q.evaluate(() => document.documentElement.scrollWidth); if (sw > 392) fail(`phone page /${r} scrolls sideways: ${sw}`); }
     if (errs.length) fail('errors: ' + errs.slice(0, 3).join(' | '));
     if (!process.exitCode) console.log(`new screens OK: profit ${want}, ${classic.todo.length} to-do rows, ledger proof green, filters, phone width`);

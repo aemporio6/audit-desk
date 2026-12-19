@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.8";
+const APPV = "3.44.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -2274,10 +2274,14 @@ Object.assign(ACT, { layout: el => { try { localStorage.setItem('ad-layout', el.
 'use strict';
 
 // ====================== logo ======================
-const LOGO_SVG = `<svg aria-hidden="true" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="adlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b2a55"/><stop offset=".55" stop-color="#144d8f"/><stop offset="1" stop-color="#1a8bb8"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#adlg)"/><path d="M32 8.5l20.5 11.8v23.4L32 55.5 11.5 43.7V20.3z" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2.2" stroke-linejoin="round"/><g fill="#7fc4ff"><circle cx="32" cy="8.5" r="2.6"/><circle cx="52.5" cy="20.3" r="2.6"/><circle cx="11.5" cy="43.7" r="2.6"/></g><path d="M19.5 44L32 17l12.5 27" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M24.5 36.5l5 5 11-12" fill="none" stroke="#19b26b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="47" r="6.5" fill="none" stroke="#ffb020" stroke-width="3"/><path d="M51.6 51.6l4 4" stroke="#ffb020" stroke-width="3.4" stroke-linecap="round"/></svg>`;
+// v3.44.0 (owner 19-12): the MAIN app (own domain) has its own "A" logo; the github BACKUP copy keeps the old logo, so the two are never mixed up
+const MAIN_HOST = !/github\.io$/.test(location.hostname);
+const LOGO_A = `<svg aria-hidden="true" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="adag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2a6fd6"/><stop offset="1" stop-color="#0b2a55"/></linearGradient><path id="adar" d="M50 50 m-39 0 a39 39 0 1 1 78 0 a39 39 0 1 1 -78 0"/></defs><circle cx="50" cy="50" r="48" fill="url(#adag)"/><circle cx="50" cy="50" r="45" fill="none" stroke="#C2A06A" stroke-width="1"/><circle cx="50" cy="50" r="31" fill="none" stroke="#C2A06A" stroke-opacity=".7" stroke-width=".8"/><text font-family="Segoe UI,Arial,sans-serif" font-size="6.6" font-weight="700" fill="#E9D9B8"><textPath href="#adar" textLength="238" lengthAdjust="spacing">MOREORDERZ • AUDIT DESK • MOREORDERZ • AUDIT DESK •</textPath></text><g transform="translate(31.5 22) scale(.37)" fill="#fff"><path d="M12 42 L31 36 L37 84 L22 87 Z"/><path d="M37 29 L57 23 L60 81 L44 83 Z"/><path d="M63 15 L85 9 L83 78 L67 80 Z"/></g><text x="50" y="68.5" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-size="11.5" font-weight="800" letter-spacing="1.2" fill="#fff">AUDIT</text></svg>`;
+const LOGO_OLD = `<svg aria-hidden="true" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="adlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b2a55"/><stop offset=".55" stop-color="#144d8f"/><stop offset="1" stop-color="#1a8bb8"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#adlg)"/><path d="M32 8.5l20.5 11.8v23.4L32 55.5 11.5 43.7V20.3z" fill="none" stroke="rgba(255,255,255,.35)" stroke-width="2.2" stroke-linejoin="round"/><g fill="#7fc4ff"><circle cx="32" cy="8.5" r="2.6"/><circle cx="52.5" cy="20.3" r="2.6"/><circle cx="11.5" cy="43.7" r="2.6"/></g><path d="M19.5 44L32 17l12.5 27" fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><path d="M24.5 36.5l5 5 11-12" fill="none" stroke="#19b26b" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47" cy="47" r="6.5" fill="none" stroke="#ffb020" stroke-width="3"/><path d="M51.6 51.6l4 4" stroke="#ffb020" stroke-width="3.4" stroke-linecap="round"/></svg>`;
+const LOGO_SVG = MAIN_HOST ? LOGO_A : LOGO_OLD;
 const LOGO_URI = 'data:image/svg+xml,' + encodeURIComponent(LOGO_SVG);
 (function setIcon() { try { let l = document.querySelector('link[rel="icon"]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); } l.type = 'image/svg+xml'; l.href = LOGO_URI; } catch (e) { } })();
-(function watermark() { const w = document.createElement('div'); w.id = 'wm'; w.setAttribute('aria-hidden', 'true'); w.innerHTML = LOGO_SVG; document.body.appendChild(w); })();
+(function watermark() { if (MAIN_HOST) return; const w = document.createElement('div'); w.id = 'wm'; w.setAttribute('aria-hidden', 'true'); w.innerHTML = LOGO_SVG; document.body.appendChild(w); })();
 // the logo turns while the tool is busy (Drive, reading pictures, uploading, searching)
 setInterval(() => { const busy = (typeof DRV !== 'undefined' && DRV.busy) || (typeof OCR !== 'undefined' && OCR.busy) || (typeof UPBUSY !== 'undefined' && UPBUSY) || Date.now() < (window.AD_SPIN || 0); document.documentElement.classList.toggle('adbusy', !!busy); }, 300);
 const spin = ms => { window.AD_SPIN = Date.now() + (ms || 700); document.documentElement.classList.add('adbusy'); };
@@ -5495,7 +5499,7 @@ setTimeout(acAlertCheck, 20000);
 
 /* v3.16 — app on the phone (install, works on weak internet, phone notifications for new files) and error monitoring on the server. */
 const APP_HOST = /^(audit\.moreorderz\.com|aemporio6\.github\.io)$/.test(location.hostname);
-(function () { try { if (!document.querySelector('link[rel="manifest"]')) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = 'manifest.webmanifest'; document.head.appendChild(l); const a = document.createElement('link'); a.rel = 'apple-touch-icon'; a.href = 'icons/icon-192.png'; document.head.appendChild(a); } } catch (e) { } })();
+(function () { try { if (!document.querySelector('link[rel="manifest"]')) { const l = document.createElement('link'); l.rel = 'manifest'; l.href = MAIN_HOST ? 'manifest-a.webmanifest' : 'manifest.webmanifest'; document.head.appendChild(l); const a = document.createElement('link'); a.rel = 'apple-touch-icon'; a.href = MAIN_HOST ? 'icons/icon-a-192.png' : 'icons/icon-192.png'; document.head.appendChild(a); } } catch (e) { } })();
 const PWA = { reg: null, ask: null, installed: false };
 if (APP_HOST && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => { PWA.reg = r; }).catch(e => logErr(e, 'app install'));
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); PWA.ask = e; if (S.view === 'settings') render(); });
@@ -5995,7 +5999,7 @@ window.AD_API.bank = all => { const was = S.showOld; S.showOld = !!all; try { co
 // v3.23 — Accounts for the new screens: list with VA, team, company, type, VAT; change them (owner only, every change logged)
 Object.assign(window.AD_API, {
   accounts: () => { let L = []; try { L = allAudits(); } catch (e) { } const byA = {}; L.forEach(x => { const o = byA[x.a.id] = byA[x.a.id] || { months: 0, last: '', profit: 0 }; o.months++; if (x.m > o.last) { o.last = x.m; o.profit = Math.round((x.A && x.A.profit) || 0); } });
-    return JSON.stringify({ lists: { Team: K.reg.Team || [], Company: (K.reg.Company || []), type: ['Dropship', 'Own stock', 'Mixed'], vat: ['Not VAT registered', 'VAT registered', 'Flat rate scheme'], va: [...new Set([...K.acc.map(a => a.va), ...(K.reg.VA || [])].filter(Boolean))].sort(), platform: [...new Set([...(K.reg.Platform || []), ...K.acc.map(a => a.Platform)].filter(Boolean))] },
+    return JSON.stringify({ lists: { Team: K.reg.Team || [], Company: (K.reg.Company || []), type: [...new Set(['Dropship', 'Own stock', 'Mixed', ...(K.reg.Type || [])])], vat: [...new Set(['Not VAT registered', 'VAT registered', 'Flat rate scheme', ...(K.reg.VAT || [])])], va: [...new Set([...K.acc.map(a => a.va), ...(K.reg.VA || [])].filter(Boolean))].sort(), platform: [...new Set([...(K.reg.Platform || []), ...K.acc.map(a => a.Platform)].filter(Boolean))] },
       accounts: K.acc.map(a => Object.assign({ id: a.id, name: a.name || a.id, seller: a.seller || '', platform: a.Platform || a.platform || '', va: a.va || '', team: a.Team || '', company: a.Company || '', type: a.type || '', vat: a.vat || '' }, byA[a.id] || { months: 0, last: '', profit: 0 })) }); },
   setAccount: (id, o) => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') return JSON.stringify({ ok: false, why: ['Only the Owner changes accounts'] });
     const a = acctById(id); if (!a) return JSON.stringify({ ok: false, why: ['Account not found'] }); const x = JSON.parse(o), map = { va: 'va', team: 'Team', company: 'Company', type: 'type', vat: 'vat', platform: 'Platform', seller: 'seller', name: 'name' };
@@ -6246,7 +6250,12 @@ window.AD_API.addAccount = o => { if ((K.prefs.viewAs || 'Owner') !== 'Owner') r
   [['Team', a.Team], ['VA', a.va], ['Company', a.Company], ['Platform', a.Platform]].forEach(([l, v]) => { if (v) { K.reg[l] = K.reg[l] || []; if (!K.reg[l].includes(v)) K.reg[l].push(v); } });
   let n = 0; FILES.forEach(f => { const w = f.parts.filter(p => p.waiting || !p.acct); if (!w.length) return; w.forEach(p => { p.acct = null; p.waiting = false; }); place({ parts: w, hint: f.hint || {}, name: f.name, path: f.path }); n += w.filter(p => p.acct === id).length; DB.put('files', f.id, f).catch(() => { }); });
   save('acc', 'reg', 'prefs'); changeLog('account', name, null, 'added', 'added by the owner'); invalidate(); return JSON.stringify({ ok: true, id, placed: n }); };
-window.AD_API.addListItem = (list, v) => { if (!['Team', 'VA', 'Company', 'Platform'].includes(list)) return JSON.stringify({ ok: false }); v = String(v || '').trim().slice(0, 80); if (!v) return JSON.stringify({ ok: false, why: ['Write a name'] });
+// v3.44.0: the new screens' top search reaches orders, SKUs, tracking, issues, files and stock (same index as the classic search)
+let _sIdx = null, _sAt = 0;
+window.AD_API.search = q => { q = String(q || '').trim(); if (q.length < 2) return '[]'; if (!_sIdx || Date.now() - _sAt > 30000) { _sIdx = searchIndex().filter(x => x.g !== 'Accounts' && x.g !== 'Lists'); _sAt = Date.now(); }
+  return JSON.stringify(_sIdx.map(x => ({ x, sc: AD.fuzzy(q, x.x) })).filter(y => y.sc).sort((a, b) => b.sc - a.sc).slice(0, 40).map(({ x, sc }) => ({ g: x.g, t: x.t, s: x.s, go: x.go, close: sc < 3 }))); };
+// v3.44.0: any list can grow from any dropdown (Supplier, Person, Decision, Type, VAT…): "Add new" everywhere, shared through K.reg
+window.AD_API.addListItem = (list, v) => { list = String(list || '').trim(); if (!/^[A-Z][A-Za-z ]{1,29}$/.test(list)) return JSON.stringify({ ok: false, why: ['Unknown list'] }); v = String(v || '').trim().slice(0, 80); if (!v) return JSON.stringify({ ok: false, why: ['Write a name'] });
   K.reg[list] = K.reg[list] || []; if (!K.reg[list].some(x => AD.norm(x) === AD.norm(v))) { K.reg[list].push(v); save('reg'); changeLog('list', list, null, v, 'added by the owner'); } return JSON.stringify({ ok: true }); };
 // names (VA, team, company, platform) from the old data set aside: brought back into the lists only, nothing else
 window.AD_API.restoreLists = async key => { const snap = await DB.get('kv', key).catch(() => null); if (!snap || !snap.K) return JSON.stringify({ ok: false, why: ['Not found'] }); const old = snap.K; let n = 0;

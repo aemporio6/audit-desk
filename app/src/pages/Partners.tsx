@@ -3,6 +3,7 @@ import { Alert, Button, Card, Col, Dropdown, Row, Select, Statistic, Table, Tag,
 import { CopyOutlined, CheckOutlined } from '@ant-design/icons';
 import { useData } from '../engine/data';
 import { getPartners, setAgree, money, monthName, type Partners as P, type PLine } from '../engine/bridge';
+import { SmartSelect } from '../ui/SmartSelect';
 import { Page, copyText } from './common';
 
 // Partners: every person's share per account and month, a statement to send, and "agreed" kept with when and how.
@@ -19,7 +20,7 @@ export default function Partners() {
   const mark = async (m: string, how: string) => { const r = await setAgree(me, m, how); if (r.ok) { message.success(how ? 'Kept: agreed · ' + how : 'Taken back.'); load(); } else message.error((r.why || []).join(' ')); };
   return (
     <Page title="Partners" help="Partners" sub="Each person's share per account and month, a statement to send, and their “agreed” kept with when and how."
-      extra={<Select value={me || undefined} onChange={setWho} placeholder="Person" style={{ minWidth: 220 }} options={people.map(p => ({ value: p, label: p }))} aria-label="Person" />}>
+      extra={<SmartSelect value={me || undefined} onChange={(v: string) => setWho(v || '')} placeholder="Person" width={220} addable={false} options={people} aria-label="Person" />}>
       {D && !people.length && <Alert type="info" showIcon message="No shares are set yet. Set each account's split (who gets what %) in the classic Accounts › Shares; the people then show here." />}
       {me && <>
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>

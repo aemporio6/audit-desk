@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Drawer, Form, Input, Select, Space, Timeline, Typography, message } from 'antd';
 import { saveCase, monthName, money, type Case } from '../engine/bridge';
+import { SmartSelect } from './SmartSelect';
 import { useData } from '../engine/data';
 
 // A case file: for an item that needs a decision (e.g. one AliExpress order used on 8 sales). Evidence notes, decision,
@@ -26,8 +27,8 @@ export function CaseDrawer({ seed, onClose }: { seed: CaseSeed | null; onClose: 
           <Form.Item name="note" label="What you found (evidence, who you asked, what they said)" extra="Saved with your name and the time. Notes are never deleted.">
             <Input.TextArea rows={4} maxLength={2000} showCount /></Form.Item>
           <Form.Item name="decision" label="Decision" extra="Needed to close the case. If you close it, the item stays explained in the month's file; if you don't, it stays on the list and gets older.">
-            <Select allowClear placeholder="Choose…" options={DECISIONS.map(d => ({ value: d, label: d }))} /></Form.Item>
-          <Form.Item name="owner" label="Who follows it up"><Select allowClear placeholder="Choose…" options={['Owner', 'Sajjad Sheikh', 'Omer Khan', ...new Set((board?.accounts ?? []).map(a => a.va).filter(Boolean))].map(x => ({ value: x, label: x }))} /></Form.Item>
+            <SmartSelect placeholder="Choose…" options={DECISIONS} list="Decision" noun="decision" /></Form.Item>
+          <Form.Item name="owner" label="Who follows it up"><SmartSelect placeholder="Choose…" options={['Owner', 'Sajjad Sheikh', 'Omer Khan', ...new Set((board?.accounts ?? []).map(a => a.va).filter(Boolean))] as string[]} list="Person" noun="person" /></Form.Item>
         </Form>
         {existing && existing.notes.length > 0 && <><Typography.Title level={5}>History</Typography.Title>
           <Timeline items={[{ children: `Opened by ${existing.by} · ${existing.created.slice(0, 16).replace('T', ' ')}` }, ...existing.notes.map(n => ({ children: <><b>{n.by}</b> · {n.at.slice(0, 16).replace('T', ' ')}<br />{n.t}</> })),

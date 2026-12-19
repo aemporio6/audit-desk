@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { call, money, monthName, type HealthRow } from '../engine/bridge';
 import { useData } from '../engine/data';
 import { Page } from './common';
+import { BrandLabel } from '../ui/Brand';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
 
 // Account health (old screen, improved): warning signs per account and month with the same limits as before
@@ -33,7 +34,7 @@ export default function Health() {
           locale={{ emptyText: <Empty description="No audited months yet." /> }}
           onRow={r => ({ onClick: () => nav(`/audit/${encodeURIComponent(r.acct)}/${r.month}`), style: { cursor: 'pointer' } })}
           columns={[
-            { title: 'Account', dataIndex: 'acctName', render: (v: string, r) => <><b>{v}</b><br /><Typography.Text type="secondary">{r.platform}{r.va ? ' · VA ' + r.va : ''}</Typography.Text></> },
+            { title: 'Account', dataIndex: 'acctName', render: (v: string, r) => <><b><BrandLabel text={r.platform}>{v}</BrandLabel></b><br /><Typography.Text type="secondary">{r.platform}{r.va ? ' · VA ' + r.va : ''}</Typography.Text></> },
             { title: 'Month', dataIndex: 'month', render: monthName, sorter: (a, b) => a.month.localeCompare(b.month) },
             { title: 'Sign', key: 's', render: (_, r) => { const s = sign(r); return <Tag color={s === 'Act now' ? 'error' : s === 'Watch' ? 'warning' : 'success'} style={{ fontWeight: 700 }}>{s}</Tag>; } },
             { title: 'Held', dataIndex: 'heldPct', align: 'right', sorter: (a, b) => a.heldPct - b.heldPct, render: (v: number) => pct(v, 10, 30) },

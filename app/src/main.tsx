@@ -9,6 +9,8 @@ import { theme } from './ui/theme';
 import { Shell, useKeys } from './ui/Shell';
 import { GuideProvider } from './ui/guide';
 import { DataProvider } from './engine/data';
+import { setFavicon } from './ui/Brand';
+setFavicon();
 import { Skeleton } from 'antd';
 const Today = lazy(() => import('./pages/Today'));
 const Board = lazy(() => import('./pages/Board'));

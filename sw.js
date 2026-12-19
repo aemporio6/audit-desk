@@ -20,8 +20,8 @@ async function check() {
   const j = await r.json(), news = j.news || [], seen = (await get('seen')) || '';
   const fresh = news.filter(n => n.at > seen); if (!fresh.length) return;
   await put('seen', news[news.length - 1].at);
-  await self.registration.showNotification('Audit Desk', { body: `${fresh.length} new file${fresh.length > 1 ? 's' : ''} in Google Drive. Open the tool to audit them.`, icon: 'icons/icon-192.png', tag: 'ad-news' });
+  await self.registration.showNotification('Audit Desk', { body: `${fresh.length} new file${fresh.length > 1 ? 's' : ''} in Google Drive. Open the tool to audit them.`, icon: /github\.io$/.test(self.location.hostname) ? 'icons/icon-192.png' : 'icons/icon-a-192.png', tag: 'ad-news' });
 }
 self.addEventListener('periodicsync', e => { if (e.tag === 'ad-news') e.waitUntil(check().catch(() => { })); });
-self.addEventListener('message', e => { if (e.data && e.data.type === 'cfg') e.waitUntil(put('cfg', e.data.cfg)); if (e.data && e.data.type === 'test') e.waitUntil(self.registration.showNotification('Audit Desk', { body: e.data.body || 'Phone notifications are on.', icon: 'icons/icon-192.png', tag: 'ad-test' })); });
+self.addEventListener('message', e => { if (e.data && e.data.type === 'cfg') e.waitUntil(put('cfg', e.data.cfg)); if (e.data && e.data.type === 'test') e.waitUntil(self.registration.showNotification('Audit Desk', { body: e.data.body || 'Phone notifications are on.', icon: /github\.io$/.test(self.location.hostname) ? 'icons/icon-192.png' : 'icons/icon-a-192.png', tag: 'ad-test' })); });
 self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil(self.clients.matchAll({ type: 'window' }).then(L => L.length ? L[0].focus() : self.clients.openWindow('./'))); });

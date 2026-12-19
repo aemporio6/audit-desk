@@ -5,22 +5,19 @@ import { useNavigate } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { addAccount, addListItem, getAccounts, setAccount, money, monthName, type AccountsData, type AccountFull } from '../engine/bridge';
 import { Page } from './common';
+import { SmartSelect } from '../ui/SmartSelect';
+import { BrandLabel } from '../ui/Brand';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
 
-type ListName = 'Team' | 'VA' | 'Company' | 'Platform';
+type ListName = 'Team' | 'VA' | 'Company' | 'Platform' | 'Type' | 'VAT';
 type Field = 'va' | 'team' | 'company' | 'platform' | 'type' | 'vat';
 const FIELD_LABEL: Record<Field, string> = { va: 'VA', team: 'Team', company: 'Company', platform: 'Platform', type: 'Type', vat: 'VAT' };
-const FIELD_LIST: Partial<Record<Field, ListName>> = { va: 'VA', team: 'Team', company: 'Company', platform: 'Platform' };
+const FIELD_LIST: Partial<Record<Field, ListName>> = { va: 'VA', team: 'Team', company: 'Company', platform: 'Platform', type: 'Type', vat: 'VAT' };
 
-// A dropdown with every name already known plus “Add new” right inside it (big-software style): type a name, press Add.
-function PickOrAdd({ value, options, placeholder, list, onPick, onAdded, width = '100%', size }: { value?: string; options: string[]; placeholder: string; list?: ListName; onPick: (v: string) => void; onAdded?: () => void; width?: number | string; size?: 'large' }) {
-  const [nv, setNv] = useState('');
-  const add = async () => { const v = nv.trim(); if (!v) return; if (list) { const r = await addListItem(list, v); if (!r.ok) { message.error((r.why || []).join(' ')); return; } } setNv(''); onPick(v); onAdded?.(); message.success(`Added: ${v}`); };
-  return <Select value={value || undefined} placeholder={placeholder} style={{ width }} size={size} showSearch allowClear optionFilterProp="label" onChange={v => onPick(v || '')} popupMatchSelectWidth={false} dropdownStyle={{ minWidth: 320 }}
-    options={options.map(o => ({ value: o, label: o }))}
-    dropdownRender={menu => <>{menu}<Divider style={{ margin: '6px 0' }} /><Space style={{ padding: '0 8px 6px', width: '100%' }}>
-      <Input placeholder={`New ${placeholder.toLowerCase()}`} value={nv} onChange={e => setNv(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') add(); }} style={{ width: 200 }} aria-label={`New ${placeholder}`} />
-      <Button type="primary" icon={<PlusOutlined />} onClick={add} disabled={!nv.trim()}>Add</Button></Space></>} />;
+// v3.44: every field uses the one SmartSelect – search, suggestions, logos and "Add new" (saved to the tool's lists) inside it
+function PickOrAdd({ value, options, placeholder, list, onPick, onAdded, width = '100%', size }: { value?: string; options: string[]; placeholder: string; list?: string; onPick: (v: string) => void; onAdded?: () => void; width?: number | string; size?: 'large' }) {
+  return <SmartSelect value={value || undefined} options={options} placeholder={placeholder} list={list} width={width} size={size} noun={placeholder.toLowerCase()}
+    onChange={(v: string) => { onPick(v || ''); if (v && !options.includes(v)) onAdded?.(); }} />;
 }
 
 // Accounts (shops): add new ones, and change VA, team, company, platform, type and VAT right in the table – for one row or many at once.
@@ -62,7 +59,7 @@ export default function Accounts() {
         <Table rowKey="id" dataSource={shown} loading={!D} pagination={{ pageSize: 50, showSizeChanger: true }} scroll={{ x: 1700 }} sticky
           rowSelection={{ selectedRowKeys: sel, onChange: k => setSel(k as string[]) }}
           columns={[
-            { title: 'Account', key: 'n', fixed: 'left', width: 220, sorter: (a, b) => a.name.localeCompare(b.name), render: (_, a) => <><Typography.Text strong>{a.name}</Typography.Text><br /><Typography.Text type="secondary">{a.seller || 'no seller ID yet'}</Typography.Text></> },
+            { title: 'Account', key: 'n', fixed: 'left', width: 220, sorter: (a, b) => a.name.localeCompare(b.name), render: (_, a) => <><Typography.Text strong><BrandLabel text={a.platform}>{a.name}</BrandLabel></Typography.Text><br /><Typography.Text type="secondary">{a.seller || 'no seller ID yet'}</Typography.Text></> },
             { title: 'VA', key: 'va', width: 220, sorter: (a, b) => (a.va || 'zz').localeCompare(b.va || 'zz'), render: (_, a) => cell(a, 'va') },
             { title: 'Team', key: 'team', width: 190, sorter: (a, b) => (a.team || 'zz').localeCompare(b.team || 'zz'), render: (_, a) => cell(a, 'team') },
             { title: 'Company / client', key: 'company', width: 220, render: (_, a) => cell(a, 'company') },
@@ -76,7 +73,7 @@ export default function Accounts() {
       <Modal open={bulk} title={`Change ${sel.length} account${sel.length === 1 ? '' : 's'} at once`} onCancel={() => setBulk(false)} onOk={doBulk} okText="Change" okButtonProps={{ disabled: !bv.trim() }}>
         <Typography.Paragraph type="secondary">Pick what to change and the new value. It is set on every selected account. You can add a new name inside the list.</Typography.Paragraph>
         <Space direction="vertical" style={{ width: '100%' }} size="middle">
-          <Select value={bf} onChange={v => { setBf(v); setBv(''); }} size="large" style={{ width: '100%' }} options={(Object.keys(FIELD_LABEL) as Field[]).map(k => ({ value: k, label: FIELD_LABEL[k] }))} aria-label="What to change" />
+          <SmartSelect value={bf} onChange={(v: Field) => { setBf(v || 'va'); setBv(''); }} size="large" addable={false} options={(Object.keys(FIELD_LABEL) as Field[]).map(k => ({ value: k, label: FIELD_LABEL[k], text: FIELD_LABEL[k] }))} aria-label="What to change" />
           {FIELD_LIST[bf] ? <PickOrAdd value={bv} options={L[bf]} placeholder={FIELD_LABEL[bf]} list={FIELD_LIST[bf]} onPick={setBv} onAdded={load} size="large" />
             : <Select value={bv || undefined} placeholder={FIELD_LABEL[bf]} size="large" style={{ width: '100%' }} options={L[bf].map(t => ({ value: t, label: t }))} onChange={setBv} />}
         </Space>
@@ -89,13 +86,13 @@ export default function Accounts() {
             <Form.Item name="code" label="Code (optional)" style={{ width: 230 }}><Input placeholder="e.g. BAY-135" /></Form.Item>
             <Form.Item name="seller" label="eBay / OnBuy seller ID (optional)" style={{ width: 250 }}><Input placeholder="e.g. brit-choice-uk" /></Form.Item>
           </Space>
-          <Form.Item name="platform" label="Platform"><PickOrAdd options={L.platform} placeholder="Platform" list="Platform" onPick={v => form.setFieldValue('platform', v)} onAdded={load} /></Form.Item>
-          <Form.Item name="va" label="VA"><AutoComplete options={L.va.map(v => ({ value: v }))} placeholder="Type or pick the VA" filterOption={(i, o) => String(o?.value ?? '').toLowerCase().includes(i.toLowerCase())} /></Form.Item>
-          <Form.Item name="team" label="Team"><PickOrAdd options={L.team} placeholder="Team" list="Team" onPick={v => form.setFieldValue('team', v)} onAdded={load} /></Form.Item>
-          <Form.Item name="company" label="Company / client"><PickOrAdd options={L.company} placeholder="Company" list="Company" onPick={v => form.setFieldValue('company', v)} onAdded={load} /></Form.Item>
+          <Form.Item name="platform" label="Platform"><SmartSelect options={L.platform} placeholder="Platform" list="Platform" /></Form.Item>
+          <Form.Item name="va" label="VA"><SmartSelect options={L.va} placeholder="Type or pick the VA" list="VA" /></Form.Item>
+          <Form.Item name="team" label="Team"><SmartSelect options={L.team} placeholder="Team" list="Team" /></Form.Item>
+          <Form.Item name="company" label="Company / client"><SmartSelect options={L.company} placeholder="Company" list="Company" /></Form.Item>
           <Space style={{ width: '100%' }} wrap>
-            <Form.Item name="type" label="Type" style={{ width: 230 }}><Select options={L.type.map(t => ({ value: t, label: t }))} /></Form.Item>
-            <Form.Item name="vat" label="VAT" style={{ width: 250 }}><Select options={L.vat.map(t => ({ value: t, label: t }))} /></Form.Item>
+            <Form.Item name="type" label="Type" style={{ width: 230 }}><SmartSelect options={L.type} list="Type" noun="type" /></Form.Item>
+            <Form.Item name="vat" label="VAT" style={{ width: 250 }}><SmartSelect options={L.vat} list="VAT" noun="VAT kind" /></Form.Item>
           </Space>
         </Form>
       </Modal>

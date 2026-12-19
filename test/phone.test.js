@@ -1,5 +1,7 @@
 // Every new screen on a phone (412 px wide, like a Samsung S25 Ultra): no sideways page scroll, menu reachable, nothing cut off.
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const http = require('http');
+// logos of marketplaces come from Google's favicon service; offline in the test, a tiny picture stands in for them
+const FAV = r => /google\.com\/s2\/favicons|gstatic\.com/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') }) : r.abort();
 const root = path.join(__dirname, '..'), dir = path.join(__dirname, 'golden/data');
 const T = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
 const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; if (u.endsWith('/')) u += 'index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('content-type', T[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } });
@@ -8,7 +10,7 @@ const ROUTES = ['', 'board', 'todo', 'missing', 'close', 'rules', 'cases', 'bank
 srv.listen(0, async () => { const base = `http://127.0.0.1:${srv.address().port}`; const b = await chromium.launch();
   try {
     const p = await (await b.newContext({ viewport: { width: 412, height: 915 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e)));
-    await p.route('https://**', r => r.abort()); await p.goto(base + '/'); await p.waitForTimeout(1000);
+    await p.route(/^https:\/\//, FAV); await p.goto(base + '/'); await p.waitForTimeout(1000);
     const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
     await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); }, files);
     const c0 = await p.evaluate(() => JSON.parse(AD_API.board(true)).cells[0]); if (c0) ROUTES.push(`audit/${encodeURIComponent(c0.acct)}/${c0.month}`);

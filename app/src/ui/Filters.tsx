@@ -1,8 +1,10 @@
-import { Input, Select, Space, Tag, Button, Dropdown, Tooltip, message, Grid, Badge } from 'antd';
+import { Input, Space, Tag, Button, Dropdown, Tooltip, message, Grid, Badge } from 'antd';
 import { SearchOutlined, SaveOutlined, ClearOutlined, FilterOutlined } from '@ant-design/icons';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AddRow, KEY_KIND, listValues, useLists } from './AddNew';
+import { KEY_KIND, listValues, useLists } from './AddNew';
+import { SmartSelect } from './SmartSelect';
+const LIST_OF: Record<string, string> = { va: 'VA', team: 'Team', company: 'Company', platform: 'Platform', acct: 'account', shop: 'account', account: 'account', supplier: 'Supplier' };
 
 // One filter bar for every table: dropdowns built from the data (with counts), a search box, chips that say what is filtered
 // (× clears one), the filter kept in the address (Back/Forward and links keep it), and saved views per screen.
@@ -36,11 +38,9 @@ export function FilterBar({ screen, defs, f, total, shown }: { screen: string; d
         <Input allowClear prefix={<SearchOutlined />} placeholder="Search any word, order, account…" value={q} onChange={e => setQ(e.target.value)} style={{ width: phone ? 'calc(100vw - 150px)' : 300, maxWidth: '100%' }} aria-label="Search" />
         {phone && <Badge count={Object.keys(f.state).filter(k => k !== 'q').length}><Button icon={<FilterOutlined />} onClick={() => setOpen(!open)} aria-expanded={open}>Filters</Button></Badge>}
         {(!phone || open) && defs.map(d => (
-          <Select key={d.key} mode="multiple" allowClear maxTagCount="responsive" placeholder={d.label} aria-label={d.label} style={{ minWidth: phone ? 'calc(100vw - 70px)' : d.width ?? 170 }}
-            value={f.state[d.key] || []} onChange={(v: string[]) => f.set(d.key, v)} optionFilterProp="label"
-            options={withLists(d, lists).map(o => ({ value: o.value, label: o.label, title: o.label, desc: o.count }))}
-            dropdownRender={KEY_KIND[d.key] ? (menu => <>{menu}<AddRow kind={KEY_KIND[d.key]} /></>) : undefined} popupMatchSelectWidth={false} dropdownStyle={KEY_KIND[d.key] ? { minWidth: 360 } : undefined}
-            optionRender={o => <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}><span>{o.label}</span>{o.data.desc != null && <span style={{ color: '#7a8796' }}>{o.data.desc as number}</span>}</div>} />
+          <SmartSelect key={d.key} multiple list={LIST_OF[d.key]} addable={!!LIST_OF[d.key]} placeholder={d.label} aria-label={d.label} width={undefined} style={{ minWidth: phone ? 'calc(100vw - 70px)' : d.width ?? 170, width: 'auto' }}
+            value={f.state[d.key] || []} onChange={(v: string[]) => f.set(d.key, v)}
+            options={withLists(d, lists).map(o => ({ value: o.value, label: o.label, text: o.label, count: o.count }))} />
         ))}
         {(!phone || open) && <Tooltip title="Keep this filter as a named view on this device"><Button icon={<SaveOutlined />} onClick={save}>Save view</Button></Tooltip>}
         {views.length > 0 && <Dropdown menu={{ items: views.map(v => ({ key: v.name, label: v.name })), onClick: e => { const v = views.find(x => x.name === e.key); if (v) { f.setAll(v.f); setQ(v.f.q?.[0] || ''); } } }}><Button>My views ▾</Button></Dropdown>}

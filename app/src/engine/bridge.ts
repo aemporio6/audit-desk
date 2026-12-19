@@ -76,7 +76,7 @@ export const saveCase = async (c: Partial<Case> & { note?: string }) => { const 
 export const getBank = async (all = false) => { const e = await engine(); return e.bank ? parse<BankRow[]>(e.bank(all)) : []; };
 export const getAccounts = async () => { const e = await engine(); return e.accounts ? parse<AccountsData>(e.accounts()) : null; };
 export const addAccount = async (o: Partial<AccountFull> & { code?: string }) => { const e = await engine(); if (!e.addAccount) throw new Error('Update the classic tool first'); return parse<{ ok: boolean; why?: string[]; id?: string; placed?: number }>(e.addAccount(JSON.stringify(o))); };
-export const addListItem = async (l: 'Team' | 'VA' | 'Company' | 'Platform', v: string) => { const e = await engine(); if (!e.addListItem) throw new Error('Update the classic tool first'); return parse<{ ok: boolean; why?: string[] }>(e.addListItem(l, v)); };
+export const addListItem = async (l: string, v: string) => { const e = await engine(); if (!e.addListItem) throw new Error('Update the classic tool first'); return parse<{ ok: boolean; why?: string[] }>(e.addListItem(l, v)); };
 export const setAccount = async (id: string, o: Partial<AccountFull>) => { const e = await engine(); if (!e.setAccount) throw new Error('Update the classic tool first'); return parse<{ ok: boolean; why?: string[] }>(e.setAccount(id, JSON.stringify(o))); };
 const need = <T,>(f: T | undefined): T => { if (!f) throw new Error('Update the classic tool first (open it once).'); return f; };
 export const importFile = async (f: File, path = '') => { const e = await engine(); return parse<ImportResult>(await need(e.importFile)(f.name, await f.arrayBuffer(), path)); };

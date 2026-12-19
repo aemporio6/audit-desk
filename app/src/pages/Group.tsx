@@ -4,6 +4,7 @@ import { FilePdfOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { getGroup, getChecks, money, monthName, classicUrl, type Group as G, type GRow, type XCheck } from '../engine/bridge';
+import { SmartSelect } from '../ui/SmartSelect';
 import { Page } from './common';
 
 // Group report: every company and account for one month on one page, totals per company and for the group, and the
@@ -20,7 +21,7 @@ export default function Group() {
   const bad = (X ?? []).filter(x => x.s === 'bad'), warn = (X ?? []).filter(x => x.s !== 'bad' && x.s !== 'ok');
   return (
     <Page title="Group report" help="Group report" sub="Every company and account for one month on one page, with totals."
-      extra={<><Select value={g?.month} style={{ width: 180 }} onChange={setM} options={(g?.months ?? []).map(x => ({ value: x, label: monthName(x) }))} aria-label="Month" />
+      extra={<><SmartSelect value={g?.month} width={180} addable={false} allowClear={false} onChange={(v: string) => v && setM(v)} options={(g?.months ?? []).map(x => ({ value: x, label: monthName(x), text: monthName(x) }))} aria-label="Month" />
         <Button icon={<FilePdfOutlined />} href={classicUrl('v=group')}>Report PDF</Button></>}>
       {!g ? <Card loading /> : !g.month ? <Alert type="info" showIcon message="No audits yet." /> : <>
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
