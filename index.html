@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.42.1";
+const APPV = "3.42.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -235,13 +235,13 @@ const DB = {
   open() {
     return new Promise(res => {
       const _res = res; let done = false; const fin = v => { if (!done) { done = true; _res(v); } };
-      setTimeout(() => fin(false), 4000); // some in-app viewers never answer: carry on without saving
+      setTimeout(() => fin(false), 20000); // some in-app viewers never answer: carry on without saving (v3.42.2: 20 s, a big store can take more than 4 s to open)
       res = fin;
       try {
         if (!window.indexedDB) return fin(false);
         const r = indexedDB.open('audit-desk', 1);
         r.onupgradeneeded = () => { const d = r.result; ['kv', 'files', 'archive'].forEach(s => { if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); }); };
-        r.onsuccess = () => { if (done) return; DB.db = r.result; res(true); };
+        r.onsuccess = () => { if (done) { try { if (!sessionStorage.getItem('ad-late-db')) { sessionStorage.setItem('ad-late-db', '1'); location.reload(); } } catch (e) { } return; } try { sessionStorage.removeItem('ad-late-db'); } catch (e) { } DB.db = r.result; res(true); }; /* opened late: start again with the saved data instead of working without it */
         r.onerror = () => res(false);
         r.onblocked = () => res(false);
       } catch (e) { res(false); }
@@ -260,6 +260,8 @@ const DB = {
   put: (s, k, v) => DB.tx(s, 'readwrite', st => st.put(v, k)),
   del: (s, k) => DB.tx(s, 'readwrite', st => st.delete(k)),
   all: s => DB.tx(s, 'readonly', st => st.getAll()),
+  /* v3.42.2 — read a big store in small steps (one getAll of 700+ files can fail when the computer is short of memory, and the tool then started empty) */
+  each: (s, fn) => new Promise((res, rej) => { if (!DB.db) { try { [...DB._m[s].values()].forEach(fn); } catch (e) { } return res(); } try { const t = DB.db.transaction(s, 'readonly'); const c = t.objectStore(s).openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { try { fn(cur.value); } catch (e) { } cur.continue(); } }; t.oncomplete = () => res(); t.onerror = () => rej(t.error); } catch (e) { rej(e); } }),
 };
 const persisted = { ok: false };
 /* v3.39 — only one tab writes the data. A second tab of the tool only shows, so an old copy in it can never overwrite newer work */
@@ -302,7 +304,9 @@ async function loadAll() {
   AD_ISSUE_KEYS().forEach(t => { if (!K.reg['Issue type'].includes(t)) K.reg['Issue type'].push(t); });
   if (!K.acc) K.acc = JSON.parse(JSON.stringify(DEFAULT_ACC));
   migrateIssueKeys();
-  FILES.length = 0; (await DB.all('files').catch(() => [])).forEach(f => FILES.push(f));
+  FILES.length = 0; let fl = null; for (let i = 0; i < 3 && fl === null; i++) { const L = []; try { await DB.each('files', f => L.push(f)); fl = L; } catch (e) { logErr(e, 'load files (try ' + (i + 1) + ')'); await new Promise(r => setTimeout(r, 1500)); } }
+  if (fl === null) { RO.on = true; RO.why = 'files'; setTimeout(() => toast('The saved files could not be opened (the computer may be short of memory). Nothing is changed. Close other tabs and reload.'), 1500); fl = []; } /* never work on an empty copy: that would read everything again and could replace the saved data */
+  fl.forEach(f => FILES.push(f));
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { }
 }
 const AD_ISSUE_KEYS = () => Object.keys(AD.ISSUES);
