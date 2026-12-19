@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.2";
+const APPV = "3.43.3";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3860,7 +3860,7 @@ function reviewModel() {
     if (!A.orMatch) F.push({ s: 'bad', t: 'The Orders report is missing, so orders cannot be checked against the Transaction report.' });
     if (onlyTxn.length) F.push({ s: 'bad', t: `The Transaction report has ${om.inTxn} orders, the Orders report ${om.inOr}. ${onlyTxn.length} order${onlyTxn.length > 1 ? 's are' : ' is'} only in the Transaction report, not in the Orders report: ${idsTxt(onlyTxn)}. Either the Orders report was downloaded for other dates, or these belong to another account.` });
     if (onlyOr.length) F.push({ s: 'bad', t: `The Orders report has ${om.inOr} orders, the Transaction report ${om.inTxn}. ${onlyOr.length} order${onlyOr.length > 1 ? 's are' : ' is'} only in the Orders report, not in the Transaction report: ${idsTxt(onlyOr)}. Money for these was not found.` });
-    if (A.netFail) F.push({ s: 'bad', t: `${A.netFail} transaction line${A.netFail > 1 ? 's do' : ' does'} not add up (gross − fees ≠ net).` });
+    if (A.netFail) F.push({ s: 'bad', t: `${A.netFail} transaction line${A.netFail > 1 ? 's do' : ' does'} not add up (gross − fees ≠ net)${(A.failBlocks || []).length ? ': order ' + A.failBlocks.slice(0, 6).map(b => `${b.order} (should be ${fmt(b.calc)}, report says ${fmt(b.net)})`).join(', ') + (A.failBlocks.length > 6 ? ' …' : '') : ''}. A line written twice or changed by hand shows here.` });
     if (A.cash && Math.abs(A.cash.diff) > 1) F.push({ s: 'bad', t: `Cash is out by ${fmt(A.cash.diff)}.` });
     if (noCost.length) F.push({ s: 'bad', t: `${noCost.length} sold order${noCost.length > 1 ? 's have' : ' has'} no cost: ${idsTxt(noCost)}. Profit is not final until they have one (AliExpress export, VA sheet or stock list).` });
     if (outside.length) F.push({ s: 'warn', t: `${outside.length} order${outside.length > 1 ? 's are' : ' is'} dated outside ${MLL(m)}: ${idsTxt(outside)}.` });
