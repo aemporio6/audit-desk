@@ -73,6 +73,12 @@ open(sys.argv[1]+'/random.bin','wb').write(os.urandom(5000))`, tmp, dir]);
     // a month with no cost at all is a mistake (the VA sheet of the account is missing)
     const nv = await pa.evaluate(() => { const L = allAudits().filter(x => x.A && x.A.kind === 'ebay'); if (!L.length) return { skip: true }; const x = L[0]; const keep = costsFor; costsFor = () => AD.buildCosts([], []); const ga = getAudit; let out; try { invalidate(); const an = anomalies(x.a); out = { got: Object.values(an).flat().some(t => t.kind === 'noVaSheet'), sold: (getAudit(x.a.id, x.m).nCostMissing || 0) }; } finally { costsFor = keep; invalidate(); } return out; });
     if (!nv.skip && nv.sold >= 10 && !nv.got) fail('no cost at all not flagged: ' + JSON.stringify(nv)); else console.log('PASS a month with no cost at all is flagged as a mistake ' + JSON.stringify(nv));
+    // the owner's choice for a tab is remembered when the same file is read again (new copy, new hash)
+    const pk = await pa.evaluate(async () => { const csv = n => 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,' + n + '\n'; const id = JSON.parse(AD_API.addAccount(JSON.stringify({ name: 'Pick Test Shop', platform: 'OnBuy' }))).id;
+      const r1 = await intake(new File([csv(6)], 'Pick Order Sheet.csv'), {}); await AD_API.setPart(r1.rec.id, 0, JSON.stringify({ acct: id }));
+      const keep = FILES.indexOf(r1.rec); FILES.splice(keep, 1); const r2 = await intake(new File([csv(7)], 'Pick Order Sheet.csv'), {}); const got = r2.rec.parts[0].acct;
+      FILES.splice(FILES.indexOf(r2.rec), 1); K.acc = K.acc.filter(a => a.id !== id); delete K.prefs.picks; return { got, id }; });
+    if (pk.got !== pk.id) fail('choice not remembered on a new read: ' + JSON.stringify(pk)); else console.log('PASS the owner’s choice for a tab is kept when the file is read again');
     // an OnBuy sheet stays a marketplace sheet
     const ob = await pa.evaluate(() => { const csv = 'Date,Order No,Selling Price,Onbuy Fee,Total Cost,Net Profit\n2026-08-01,T8K2-77AB,20,2,10,8\n2026-08-02,T8K2-77AC,15,1.5,7,6\n2026-08-03,T8K2-77AD,30,3,12,15\n'; return AD.ingest('WAL ONBUY.csv', new TextEncoder().encode(csv).buffer).parts[0].kind; });
     if (ob !== 'mkt_orders') fail('OnBuy sheet read as ' + ob); else console.log('PASS an OnBuy sheet stays a marketplace order sheet');

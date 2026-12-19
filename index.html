@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.40.1";
+const APPV = "3.40.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -380,10 +380,15 @@ async function intake(file, hint = {}, path = '') {
 }
 const toDataURL = f => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.onerror = () => r(''); fr.readAsDataURL(f); });
 // decide account + month for each part (from what is inside the file, never the folder name)
+/* v3.40.2 — the owner's choice for a tab (account, month, use) is remembered by file name + tab, so it survives every new read of the file (seen live: WAL ONBUY tabs went back to waiting after a re-read) */
+const pickKey = (f, p) => AD.norm(String(f.name || '').replace(/\.[a-z0-9]+$/i, '')) + '|' + AD.norm(p.sheet || '') + '|' + p.kind;
+function pickSave(f, p) { try { const P = K.prefs.picks = K.prefs.picks || {}; P[pickKey(f, p)] = { acct: p.acct || null, month: p.month || null, use: !p.ignored, at: new Date().toISOString() }; save('prefs'); } catch (e) { } }
+function pickUse(rec, p) { const P = (K.prefs && K.prefs.picks) || {}; const x = P[pickKey(rec, p)]; if (!x) return false; if (x.acct && x.acct !== '*' && !acctById(x.acct)) return false; if (x.acct) { p.acct = x.acct; p.waiting = false; p.placedBy = 'your choice'; p.userSet = true; } if (x.month) { p.month = x.month; p.monthGuess = false; } if (x.use === false) { p.ignored = true; p.needs = null; } return !!x.acct || x.use === false; }
 function place(rec) {
   const h = rec.hint || {};
   rec.parts.forEach(p => {
     p.notes = [];
+    if (pickUse(rec, p)) { p.notes.push({ t: 'ok', m: 'Placed as you chose before for this tab.' }); return; }
     if (p.kind === 'ebay_txn' || p.kind === 'ebay_orders') {
       let a = acctBySeller(p.seller);
       if (!a && p.seller) {
@@ -1408,7 +1413,7 @@ const ACT = {
   showDone: el => { S.showDone = el.checked; render(); },
   useAs: async el => { const f = FILES.find(x => x.id === el.dataset.id), pi = +el.dataset.p, p = f.parts[pi], key = f.id + '_' + pi; const kind = $(`#k_${key}`).value, hrow = +($(`#h_${key}`).value || 1) - 1; const cols = {}; (MAPF[kind] || []).forEach(([k]) => { const v = $(`#c_${key}_${k}`); cols[k] = v ? +v.value : -1; }); const miss = (MAPF[kind] || []).filter(x => x[3] && cols[x[0]] < 0); if (miss.length) { toast('Please choose a column for: ' + miss.map(x => x[1]).join(', ')); return; } applyMap(p, kind, hrow, cols, true); p.notNeeded = false; place({ parts: [p], hint: f.hint, name: f.name, path: f.path }); f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); await save('prefs'); invalidate(); log(`Kept aside: ${f.name} used as ${KIND_LABEL[kind]}`); toast(`Done: ${p.count} rows read as ${KIND_LABEL[kind]}. Next time this layout is read by itself.`, null, 6000); render(); },
   ignorePart: async el => { const f = FILES.find(x => x.id === el.dataset.id), p = f.parts[+el.dataset.p]; p.ignored = true; p.needs = null; f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); toast('Ignored. It stays in the file list.', async () => { p.ignored = false; await DB.put('files', f.id, f); invalidate(); }); render(); },
-  setAcct: async el => { const f = FILES.find(x => x.id === el.dataset.id), p = f.parts[+el.dataset.p]; p.acct = $(`#a_${f.id}_${el.dataset.p}`).value; p.waiting = false; p.placedBy = 'your choice'; f.parts.forEach(q => { if (q.waiting) { q.acct = p.acct; q.waiting = false; q.placedBy = 'your choice'; } }); f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); toast(`Placed under ${acctById(p.acct).name}.`); render(); },
+  setAcct: async el => { const f = FILES.find(x => x.id === el.dataset.id), p = f.parts[+el.dataset.p]; p.acct = $(`#a_${f.id}_${el.dataset.p}`).value; p.waiting = false; p.placedBy = 'your choice'; p.userSet = true; pickSave(f, p); f.parts.forEach(q => { if (q.waiting) { q.acct = p.acct; q.waiting = false; q.placedBy = 'your choice'; } }); f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); toast(`Placed under ${acctById(p.acct).name}.`); render(); },
   setMonth: async el => { const f = FILES.find(x => x.id === el.dataset.id), p = f.parts[+el.dataset.p]; p.month = $(`#m_${f.id}_${el.dataset.p}`).value; p.needs = null; f.status = f.parts.some(x => x.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); render(); },
   goAside: () => go('aside'),
   ckOk: async el => { const [fid, pi] = el.dataset.key.split('|'); const f = FILES.find(x => x.id === fid); if (!f) return; const p = f.parts[+pi]; const sel = document.getElementById('ck_a_' + fid + '_' + pi); if (sel && sel.value && p.acct !== sel.value) { p.acct = sel.value; p.waiting = false; p.placedBy = 'your choice'; invalidate(); } p.checked = true; await DB.put('files', f.id, f); render(); },
@@ -5984,6 +5989,7 @@ Object.assign(window.AD_API, {
     if (x.month !== undefined && x.month !== p.month) { if (x.month && !/^\d{4}-\d{2}$/.test(x.month)) return JSON.stringify({ ok: false, why: ['Month must be like 2026-11'] }); p.month = x.month || null; p.needs = null; p.monthGuess = false; }
     if (x.use !== undefined) { p.ignored = !x.use; if (x.use) p.notNeeded = false; if (!x.use) p.needs = null; }
     if (x.ok) p.checked = true;
+    p.userSet = true; pickSave(f, p);
     f.status = f.parts.some(q => q.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); changeLog('file', f.name + (p.sheet ? ' · ' + p.sheet : ''), null, JSON.stringify(x), 'import choice'); return JSON.stringify({ ok: true }); },
   removeFile: async fid => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false }); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); return JSON.stringify({ ok: true }); },
 });
