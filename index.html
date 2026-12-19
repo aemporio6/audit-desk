@@ -213,7 +213,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.0";
+const APPV = "3.43.1";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1786,7 +1786,16 @@ async function driveSync(manual) {
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
-    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId)); /* a file that is itself a link root is never removed */ for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
+    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId)); /* a file that is itself a link root is never removed */
+      /* v3.43.1 — SAFETY: a file is only taken out after Drive has not listed it on 3 checks over at least 2 days, and never more than 10 files (or 5 %) at once.
+         Seen live 19-12: one incomplete Drive listing removed 595 of 728 files in one go. */
+      const now = Date.now(), miss = K.prefs.driveMiss = K.prefs.driveMiss || {}; found.forEach(f => { delete miss[f.id]; });
+      const sure = gone.filter(g => { const m = miss[g.driveId] = miss[g.driveId] || { n: 0, first: now }; m.n++; m.last = now; return m.n >= 3 && now - m.first > 2 * 864e5; });
+      const cap = Math.max(10, Math.round(FILES.filter(f => f.driveId).length * 0.05));
+      if (gone.length && sure.length < gone.length) log(`Drive did not list ${gone.length} file${gone.length > 1 ? 's' : ''} this time. Kept them; ${sure.length ? sure.length + ' are gone for good and' : 'none is'} taken out.`);
+      if (sure.length > cap) { log(`Drive listing looks incomplete (${sure.length} files missing). Nothing was taken out; check the folder.`); gone.length = 0; } else { gone.length = 0; gone.push(...sure); }
+      save('prefs');
+      for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
     K.prefs.driveLast = new Date().toISOString(); K.prefs.driveFound = found.length;
     await DB.put('kv', 'driveSeen', seen).catch(() => { }); await save('prefs'); invalidate();
     if (out.length) S.results = out.concat(S.results).slice(0, 40);
