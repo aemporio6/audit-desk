@@ -204,6 +204,7 @@ html.phone .form{grid-template-columns:1fr}html.phone .modal{width:calc(100% - 1
 html.phone .drawer{width:100%}html.phone table{font-size:12.5px}html.phone td,html.phone th{padding:6px 7px}
 html.phone .top{padding:8px 10px}
 </style></head><body>
+<script>try{if(/github\.io$/.test(location.hostname)&&window.top===window)document.addEventListener("DOMContentLoaded",function(){var d=document.createElement("div");d.id="backupNote";d.style.cssText="background:#e6f0ff;border-bottom:2px solid #1d4ed8;padding:10px 16px;font:600 15px system-ui;color:#173f78";d.innerHTML='This is the BACKUP copy of Audit Desk. The main app is <a href="https://audit.moreorderz.com/next/">audit.moreorderz.com</a>. Work in one copy at a time.';document.body.insertBefore(d,document.body.firstChild)})}catch(e){}</script>
 <div class="app"><aside class="rail" id="rail"></aside><main><div class="top" id="top"></div><div class="wrap" id="view"><div id="boot" style="padding:20px;max-width:560px;line-height:1.6;font-family:system-ui,sans-serif"><p><b>Opening Audit Desk…</b></p><p>If this stays, open <b>https://aemporio6.github.io/audit-desk</b> in Chrome or Safari.</p></div></div></main></div>
 <nav class="mob" id="mob"></nav><div id="layer"></div>
 <noscript>Please turn on JavaScript to use Audit Desk.</noscript>
@@ -213,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.43.7";
+const APPV = "3.43.8";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
