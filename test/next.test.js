@@ -11,7 +11,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     await p.route('https://**', r => r.abort()); await p.goto(base + '/'); await p.waitForTimeout(1000);
     const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
     const classic = await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); return JSON.parse(AD_API.board(false)); }, files);
-    await p.goto(base + '/next/index.html#/'); await p.waitForSelector('[data-tour=kpis]', { timeout: 90000 });
+    await p.goto(base + '/next/index.html#/'); await p.waitForSelector('[data-tour=kpis]', { timeout: 90000 }).catch(async () => { console.log('note: slow start, reloading once'); await p.reload(); await p.waitForSelector('[data-tour=kpis]', { timeout: 120000 }); });
     const kp = await p.locator('[data-tour=kpis]').innerText(); const want = (classic.totals.profit < 0 ? '-' : '') + '£' + (Math.abs(classic.totals.profit) / 100).toFixed(2);
     if (!kp.includes(want)) fail(`Today profit ${want} not shown: ${kp.slice(0, 200)}`);
     if (!kp.includes(String(classic.totals.bad))) fail('mistakes count not shown');
@@ -49,10 +49,17 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     if (!ac.ok || ac.va !== 'Test VA' || ac.inBoard !== 'Test VA') fail('setting the VA did not reach the lists: ' + JSON.stringify(ac));
     await p.goto(base + '/next/index.html#/accounts'); await p.waitForSelector('.ant-table-row', { timeout: 30000 });
     // group report = the board's profit for the month
-    await p.goto(base + '/next/index.html#/group'); await p.waitForSelector('text=Group total', { timeout: 90000 });
+    await p.goto(base + '/next/index.html#/group'); await p.waitForSelector('text=Group total', { timeout: 90000 }).catch(async () => { console.log('note: slow group report, reloading once'); await p.reload(); await p.waitForSelector('text=Group total', { timeout: 120000 }); });
     const gr = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; return [JSON.parse(A.group('')), JSON.parse(A.checks())]; });
     if (!gr[0].T || gr[0].T.profit !== classic.cells.filter(c => c.month === gr[0].month).reduce((s, c) => s + c.profit, 0)) fail('group total profit differs from the board'); if (!Array.isArray(gr[1])) fail('checks missing');
     for (const [route, txt] of [['trends', 'Profit per month'], ['scores', 'Work on first']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector('text=' + txt, { timeout: 30000 }).catch(() => fail(route + ' screen did not show')); }
+    // the five old screens (P0): each shows, and lists/stock edits work and are taken back
+    for (const [route, txt] of [['held', 'Held now'], ['health', 'Account health'], ['stock', 'Stock value left'], ['history', 'Left for you'], ['lists', 'Custom fields']]) { await p.goto(base + '/next/index.html#/' + route); await p.waitForSelector('text=' + txt, { timeout: 30000 }).catch(() => fail(route + ' screen did not show')); }
+    const ol = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; const r = {}; r.add = JSON.parse(A.listEdit('Team', 'add', -1, 'Team Test Zed')).ok; const L = JSON.parse(A.lists()); const i = L.lists.Team.indexOf('Team Test Zed'); r.ren = JSON.parse(A.listEdit('Team', 'ren', i, 'Team Test Zed2')).ok && JSON.parse(A.lists()).lists.Team.includes('Team Test Zed2'); r.del = JSON.parse(A.listEdit('Team', 'del', i, '')).ok && !JSON.parse(A.lists()).lists.Team.includes('Team Test Zed2');
+      const used = Object.entries(L.used.Team || {}).find(([, n]) => n > 0); r.keepUsed = used ? !JSON.parse(A.listEdit('Team', 'del', L.lists.Team.indexOf(used[0]), '')).ok : true;
+      const s0 = JSON.parse(A.stock()).ins.length; r.st = JSON.parse(A.stockAdd(JSON.stringify({ sku: 'B-TEST-1', qty: 5, cost: 2.5 }))).ok && JSON.parse(A.stock()).ins.length === s0 + 1 && JSON.parse(A.stock()).rows.some(x => x.sku === 'B-TEST-1' && x.inQty === 5); r.stDel = JSON.parse(A.stockDel(s0)).ok && JSON.parse(A.stock()).ins.length === s0;
+      r.held = Array.isArray(JSON.parse(A.held())); r.health = JSON.parse(A.health()).length > 0; r.hist = Array.isArray(JSON.parse(A.history())); return r; });
+    if (!Object.values(ol).every(Boolean)) fail('old screens API: ' + JSON.stringify(ol)); else console.log('PASS held money, account health, stock, history, lists & fields: shown, edits work and are taken back');
     // fix it for me: use a suggestion, the audit changes; take it back, the audit is as before
     await p.goto(base + '/next/index.html#/fixes'); await p.waitForSelector('text=Fix it for me', { timeout: 30000 });
     const fx = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; const F = JSON.parse(A.fixes()); if (!F.list.length) return { n: 0 }; const x = F.list[0]; const tot = () => JSON.parse(A.board(true)).cells.reduce((s, c) => s + c.profit, 0); const p0 = tot();

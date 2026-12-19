@@ -27,6 +27,11 @@ const Scores = lazy(() => import('./pages/Scores'));
 const Fixes = lazy(() => import('./pages/Fixes'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Partners = lazy(() => import('./pages/Partners'));
+const Held = lazy(() => import('./pages/Held'));
+const Health = lazy(() => import('./pages/Health'));
+const StockPage = lazy(() => import('./pages/Stock'));
+const HistoryPage = lazy(() => import('./pages/History'));
+const Lists = lazy(() => import('./pages/Lists'));
 
 function Routed() {
   useKeys();
@@ -49,6 +54,11 @@ function Routed() {
         <Route path="/fixes" element={<Fixes />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/partners" element={<Partners />} />
+        <Route path="/held" element={<Held />} />
+        <Route path="/health" element={<Health />} />
+        <Route path="/stock" element={<StockPage />} />
+        <Route path="/history" element={<HistoryPage />} />
+        <Route path="/lists" element={<Lists />} />
         <Route path="/audit/:acct/:month" element={<LedgerPage />} />
         <Route path="*" element={<Today />} />
       </Routes></Suspense>

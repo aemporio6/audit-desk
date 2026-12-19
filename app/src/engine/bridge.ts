@@ -103,3 +103,12 @@ export const classicUrl = (hash: string) => '../index.html#' + hash;
 
 export const money = (p: Pence) => (p < 0 ? '-' : '') + '£' + (Math.abs(p || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 export const monthName = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 15).toLocaleString('en-GB', { month: 'short', year: 'numeric' }); };
+
+// v3.40 — the five old screens (held money, account health, stock, history, lists) through one generic call
+export async function call<T>(name: string, ...args: unknown[]): Promise<T> { const e = (await engine()) as unknown as Record<string, ((...a: unknown[]) => string | Promise<string>) | undefined>; const f = e[name]; if (!f) throw new Error('Update the classic tool first (open it once).'); return JSON.parse(await f(...args)) as T; }
+export interface HeldRow { acct: string; acctName: string; va: string; month: string; held: Pence; orders: number; list: { order: string; amt: Pence }[] }
+export interface HealthRow { acct: string; acctName: string; va: string; platform: string; month: string; heldPct: number; refundRate: number; adsPct: number; inad: Pence; below: Pence }
+export interface StockData { rows: { sku: string; inQty: number; soldQty: number; left: number; value: Pence; cogs: Pence; negative: boolean }[]; ins: { i: number; sku: string; qty: number; cost: Pence; date: string; supplier: string; inv: string }[]; suppliers: string[]; skus: string[] }
+export interface HistRow { k: string; acct: string; acctName: string; va: string; month: string; gross: Pence; net: Pence; cogs: Pence; profit: Pence; share: Pence; left: Pence; lockedAt: string; files: number; folder: string }
+export interface ListsData { lists: Record<string, string[]>; used: Record<string, Record<string, number>>; fields: { i: number; name: string; type: string; on: string; options: string[] }[] }
+export interface Res { ok: boolean; why?: string[] }
