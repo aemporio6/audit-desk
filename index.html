@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.47.1";
+const APPV = "3.47.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6556,7 +6556,7 @@ const HB = { st: -1, R: null, L: new Map() };
 const HB_ROLES = ['VA', 'Handler', 'Owner', 'Investor', 'Partner'];
 const hbRole = r => /investor/i.test(r) ? 'Investor' : /handler|manager/i.test(r) ? 'Handler' : /owner|rent/i.test(r) ? 'Owner' : /\bva\b|seller|assistant/i.test(r) ? 'VA' : 'Partner';
 const HB_B = ['sales', 'refunds', 'fees', 'ads', 'post', 'other', 'cost', 'vat', 'adj'];
-function hbFresh() { if (HB.st !== window.AD_STAMP) { HB.st = window.AD_STAMP; HB.R = null; HB.L = new Map(); HB.K = null; } }
+function hbFresh() { if (HB.st !== window.AD_STAMP) { HB.st = window.AD_STAMP; HB.R = null; HB.L = new Map(); HB.K = HB.F = HB.M = null; } }
 function hbReview() { hbFresh(); if (HB.R) return HB.R; const was = S.showOld, all = reviewModel._all, M = new Map(); S.showOld = true; reviewModel._all = true; try { reviewModel().rows.forEach(r => M.set(r.a.id + '|' + r.m, r)); } catch (e) { logErr(e, 'hisab review'); } finally { S.showOld = was; reviewModel._all = all; } return HB.R = M; }
 function hbKeys() { hbFresh(); if (HB.K) return HB.K; const L = [], M = auditMonths(); K.acc.forEach(a => M.forEach(m => { let A = null; try { A = getAudit(a.id, m); } catch (e) { } if (A && A.sums && !A.error) L.push({ id: a.id, m, key: a.id + '|' + m }); })); return HB.K = L; }
 function hbBucket(l) { if (l.t === 'sale') return 'sales'; if (l.t === 'refund') return 'refunds'; if (l.t === 'fee') return /promoted|advert/i.test(l.what || '') ? 'ads' : /postage|shipping label/i.test(l.what || '') ? 'post' : 'fees'; if (l.t === 'cost' || l.t === 'supref') return 'cost'; if (l.t === 'vat' || l.t === 'adj' || l.t === 'other') return l.t; return ''; }
@@ -6575,8 +6575,8 @@ function hbShares(a, P, parts) { /* parts = [{m, profit}] ; a rent for the month
   parts.forEach(p => { const lock = P.whole ? K.locks[a.id + '|' + p.m] : null; let c; if (P.whole) c = splitCalc(a, p.profit, lock, p.m); else { const R = splitRows(a); skipped = R.filter(r => r.how === 'fixed').length; c = splitCalc(Object.assign({}, a, { split: R.filter(r => r.how !== 'fixed') }), p.profit, null, ''); }
     exp += c.exp; total += c.total; left += c.left; c.rows.forEach(r => r.each.forEach(e => add({ role: r.role || '', who: String(e.who), how: r.how, v: r.v, amt: e.amt }))); });
   const roles = {}; HB_ROLES.forEach(r => roles[r] = 0); by.forEach(x => roles[x.group] += x.amt); return { set, rows: [...by.values()], roles, exp, total, left, skipped }; }
-function hbFiles() { hbFresh(); const by = {}; activeParts().forEach(p => { if (p.acct && p.acct !== '*' && p.month && !p.ignored) (by[p.acct + '|' + p.month] = by[p.acct + '|' + p.month] || new Set()).add(p.kind); }); return by; }
-function hbMiss() { const by = {}; try { missingFiles().forEach(x => by[x.a.id + '|' + x.m] = x.need.slice()); } catch (e) { } try { notAudited().forEach(x => { const k = x.a.id + '|' + x.m; if (!by[k]) by[k] = x.need.length ? x.need.slice() : ['the main sales report']; }); } catch (e) { } return by; }
+function hbFiles() { hbFresh(); if (HB.F) return HB.F; const by = HB.F = {}; activeParts().forEach(p => { if (p.acct && p.acct !== '*' && p.month && !p.ignored) (by[p.acct + '|' + p.month] = by[p.acct + '|' + p.month] || new Set()).add(p.kind); }); return by; }
+function hbMiss() { hbFresh(); if (HB.M) return HB.M; const by = HB.M = {}; try { missingFiles().forEach(x => by[x.a.id + '|' + x.m] = x.need.slice()); } catch (e) { } try { notAudited().forEach(x => { const k = x.a.id + '|' + x.m; if (!by[k]) by[k] = x.need.length ? x.need.slice() : ['the main sales report']; }); } catch (e) { } return by; }
 const hbMain = a => /ebay/i.test(a.Platform || 'eBay') ? ['eBay Transaction report', 'eBay Orders report'] : [(a.Platform || 'Marketplace') + ' sales / settlement file'];
 function hbState(key) { const [id, m] = key.split('|'), r = hbReview().get(key), A = getAudit(id, m); let bad = r ? r.bad : (A.checks || []).filter(c => c.s === 'bad').length, warn = r ? r.warn : (A.checks || []).filter(c => c.s === 'warn').length; return { bad, warn, st: K.locks[key] ? 'lock' : bad ? 'red' : warn || A.nCostMissing ? 'amber' : 'green', noCost: A.nCostMissing || 0 }; }
 function hbRow(a, P, X) { const all = X.keys.filter(k => k.id === a.id), have = new Map(all.map(k => [k.m, k])), first = all.map(k => k.m).sort()[0] || '';
@@ -6714,7 +6714,7 @@ const FRM = { n: 0, m: new Map(), off: false };
   anomalies = once('anom', anomalies, a => a.id + '|' + !!S.showOld + '|' + !!reviewModel._all, x => { const r = {}; for (const k in x) r[k] = x[k].map(f => Object.assign({}, f)); return r; });
   const _iv = invalidate; invalidate = function () { FRM.m.clear(); if (activeParts.memo) activeParts.memo = new Map(); return _iv.apply(this, arguments); };
   const answer = f => function () { if (!FRM.n) { FRM.m.clear(); activeParts.memo = FRM.off ? null : new Map(); } FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) { FRM.m.clear(); activeParts.memo = null; } } };
-  ['board', 'group', 'checks', 'checklist', 'preLock', 'bank', 'hisab', 'hisabAcct', 'hisabXlsx', 'runView'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = answer(f); });
+  ['board', 'group', 'checks', 'checklist', 'preLock', 'bank', 'hisab', 'hisabAcct', 'hisabXlsx', 'runView', 'accounts', 'partners', 'fixes', 'held', 'health', 'history', 'files', 'trends', 'scores', 'audPlan', 'audShow', 'ledger', 'bridge'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = answer(f); });
   /* heavy read-only sums, also when they are asked from elsewhere (fraudChecks alone: 15 s before, 1 s now) */
   missingFiles = answer(missingFiles); controlModel = answer(controlModel); reviewModel = answer(reviewModel); fraudChecks = answer(fraudChecks); costSuggest = answer(costSuggest); nightFilesList = answer(nightFilesList); crData = answer(crData); acctFigures = answer(acctFigures); issuesAll = answer(issuesAll); notAudited = answer(notAudited); stockReport = answer(stockReport); morningBoard = answer(morningBoard);
   /* behind the new screens this page is only the engine and nobody sees it: drawing the classic pages there stopped everything for 10 s, twice per Drive check (live 28-12) */
