@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Button, Popover, Progress, Space, Typography } from 'antd';
 import { CheckCircleFilled, CloseCircleFilled, GoogleOutlined, LoadingOutlined, WarningFilled } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
@@ -13,8 +13,9 @@ export function ConnectButton({ size, block }: { size?: 'large' | 'small'; block
 // the loud one: Google is off, so nothing new is being read. Never silent again (27-12: eight days without a word).
 export function ConnBar() {
   const { c, note, connect, busy } = useConn(); const [msg, setMsg] = useState('');
+  const take = async () => { const r = await call<Ans>('takeOver'); setMsg(r.ok ? 'Taking over… this takes a few seconds.' : whyOf(r)); if (r.ok) setTimeout(() => setMsg(m => m ? 'The other tab does not let go – it runs an older version. Close the other Audit Desk tab (or window); this one then goes on by itself.' : m), 25000); };
+  useEffect(() => { if (c && !c.ro) setMsg(''); }, [c?.ro]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!c) return null;
-  const take = async () => { const r = await call<Ans>('takeOver'); setMsg(r.ok ? 'Taking over… this takes a few seconds.' : whyOf(r)); };
   return <>
     {c.ro && <Alert type="warning" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="Audit Desk is open in another tab" description={<>Only one tab saves, so an old copy can never overwrite your work. You can move the work to this tab. {msg && <b>{msg}</b>}</>} action={<Button type="primary" onClick={take}>Work in this tab</Button>} />}
     {!c.ro && c.web && !c.google.on && <Alert type="error" showIcon data-conn="off" style={{ marginBottom: 16, fontSize: 15 }} message={<b>Google Drive is not connected – new files are not being read</b>}

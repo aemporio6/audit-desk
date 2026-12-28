@@ -47,6 +47,10 @@ export default function TodoPage() {
         children: <Table size="small" rowKey={(r, i) => r.acct + r.month + i} dataSource={board!.cleared} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 700 }} columns={[
           { title: 'Account · month', key: 'a', render: (_, r) => <>{r.acctName} · {monthName(r.month)}</> }, { title: 'What', dataIndex: 'text' },
           { title: 'Money', dataIndex: 'money', align: 'right', render: (v: number) => money(v) }, { title: 'Rule', dataIndex: 'rule' }]} /> }]} />}
+      {(board?.older?.length ?? 0) > 0 && <Collapse style={{ marginTop: 16 }} items={[{ key: 'o', label: <span><b>Older months with costs but no eBay report</b> <Tag>{board!.older!.length}</Tag> not a job – only if you want them audited too</span>,
+        children: <Table size="small" rowKey={r => r.acct + r.month} dataSource={board!.older} pagination={{ pageSize: 20, hideOnSinglePage: true }} scroll={{ x: 640 }} columns={[
+          { title: 'Account', dataIndex: 'acctName', sorter: (a, b) => a.acctName.localeCompare(b.acctName) }, { title: 'Month', dataIndex: 'month', render: monthName, sorter: (a, b) => a.month.localeCompare(b.month) }, { title: 'Missing', dataIndex: 'text' },
+          { title: '', key: 'g', width: 140, render: (_, r) => <Button size="small" onClick={() => nav(`/start?acct=${encodeURIComponent(r.acct)}&month=${r.month}`)}>Start audit</Button> }]} /> }]} />}
       <CaseDrawer seed={seed} onClose={() => setSeed(null)} />
     </Page>
   );

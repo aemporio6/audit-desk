@@ -117,7 +117,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}>{brand}{menu}
+      {!phone && <Sider width={240} theme={dark ? 'dark' : 'light'} style={{ borderInlineEnd: '1px solid ' + (dark ? '#2a3542' : '#e3e8ee'), position: 'sticky', top: 0, height: `calc(100vh / ${zoom})`, overflow: 'auto' }}>{brand}{menu}
         <div style={{ padding: '18px 20px 14px', color: '#7a8796', fontSize: 13 }}>Version 4 (new screens) · engine {board?.version ?? '…'}</div></Sider>}
       <Drawer open={drawer} onClose={() => setDrawer(false)} placement="left" width={270} styles={{ body: { padding: 0 } }} title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><img src={APP_LOGO} alt="" width={MAIN_HOST ? 36 : 26} height={MAIN_HOST ? 36 : 26} style={{ borderRadius: MAIN_HOST ? 13 : 6 }} />Audit Desk</span>}>{menu}</Drawer>
       <Layout>
