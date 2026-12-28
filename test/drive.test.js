@@ -93,6 +93,8 @@ srv.listen(0, async () => { const base = `http://127.0.0.1:${srv.address().port}
     await E(() => { DCH.look = 0; }); const before = await E(() => K.prefs.driveLast); await E(async () => { await autoCheck(); }); ok(await E(() => K.prefs.driveLast) > before, 'the automatic check runs by itself');
     // the pass ran out: renewed without a window
     await E(() => { GW.token = null; GW.exp = 0; localStorage.removeItem('ad-gtok'); DCH.look = 0; }); await E(async () => { await autoCheck(); }); ok(await E(() => !!gwOk()), 'after an hour the pass is renewed by itself');
+    // a copy from another device arrives in the middle of a check: what the check found out is kept
+    ok(await E(async id => { DCH.full = 0; const go = driveSync(true); for (let i = 0; i < 100 && !DRV.busy; i++) await new Promise(r => setTimeout(r, 5)); K.prefs = JSON.parse(JSON.stringify(K.prefs)); K.prefs.driveRoots.forEach(r => { r.lastRead = '2026-12-01T00:00:00Z'; }); await go; return roots().find(r => r.id === id).lastRead > '2026-12-02'; }, SHOP), 'the time of the last check is right even when another device saves at the same moment');
     // switch a folder off: files stay, no gone-counting
     await api('drvWatch', SHOP, 'Golden shop', false, 'folder'); await E(async () => { DCH.full = 0; for (let i = 0; i < 4; i++) await driveSync(true); }); ok(await E(() => FILES.filter(f => !f._hist).length) === gold.length, 'switching “reads by itself” off keeps what was read'); await api('drvWatch', SHOP, 'Golden shop', true, 'folder');
     // folder taken away by its owner: said, files kept

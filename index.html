@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.45.2";
+const APPV = "3.45.3";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1943,7 +1943,7 @@ function syncStart(fixed) {
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
         if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], k === 'prefs' ? syncView(k) : K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keep345) join345(keep345, d.at || 0); if (keepRoots) { const gone = new Set([...(K.prefs.rootsGone || []), ...(keepGone || [])]); K.prefs.rootsGone = [...gone]; const R = K.prefs.driveRoots = (K.prefs.driveRoots || []).filter(x => !gone.has(x.id)); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id) && r.added && Date.parse(r.added) > (d.at || 0) - 864e5) R.push(r); }); } /* only a recently added folder/link is kept back; a removed one never returns */ /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keep345) join345(keep345, d.at || 0); if (keepRoots) { const gone = new Set([...(K.prefs.rootsGone || []), ...(keepGone || [])]); K.prefs.rootsGone = [...gone]; const R = K.prefs.driveRoots = (K.prefs.driveRoots || []).filter(x => !gone.has(x.id)); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id) && r.added && Date.parse(r.added) > (d.at || 0) - 864e5) R.push(r); }); if (typeof rootsKeep === 'function') rootsKeep(keepRoots); } /* only a recently added folder/link is kept back; a removed one never returns */ /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -6370,6 +6370,8 @@ if (IS_WEB && !(typeof AD_NIGHT !== 'undefined' && AD_NIGHT)) setTimeout(() => {
 
 // ---- the check that really runs by itself ---------------------------------------------------------------------------
 // every 5 minutes one small question to Google ("did anything change?"); the folders are only walked when something did, or every 3 hours
+// a copy from another device can arrive in the middle of a check and bring its own list of folders: what this check found out is written into the list that counts now
+function rootsKeep(was) { let n = 0; roots().forEach(r => { const o = was.find(x => x.id === r.id); if (!o || o === r) return; if (String(o.lastRead || '') > String(r.lastRead || '')) { r.lastRead = o.lastRead; r.count = o.count; r.bad = !!o.bad; r.isFolder = o.isFolder; if (o.title) r.title = o.title; n++; } if (String(o.lastNew || '') > String(r.lastNew || '')) { r.lastNew = o.lastNew; r.newTotal = Math.max(+o.newTotal || 0, +r.newTotal || 0); n++; } }); if (n) save('prefs'); }
 async function drvStartTok() { try { const j = await (await gwFetch(D3 + 'changes/startPageToken?supportsAllDrives=true')).json(); return j.startPageToken || ''; } catch (e) { return ''; } }
 async function drvChanged() { let tok = DCH.tok, n = 0, g = 0; if (!tok) return -1;
   do { const j = await (await gwFetch(`${D3}changes?pageToken=${encodeURIComponent(tok)}&pageSize=1000&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(name,mimeType))`)).json();
@@ -6380,7 +6382,8 @@ async function drvChanged() { let tok = DCH.tok, n = 0, g = 0; if (!tok) return 
   if (!manual && DCH.full && t0 - DCH.full < FULL_MIN * 60e3) { try { const n = await drvChanged(); if (n === 0) { DCH.tok = DCH.next; quick = true; } } catch (e) { if (e && e.code === 'needs_reauth') { DCH.ok = false; DCH.why = 'needs_reauth'; return; } } }
   DCH.look = t0;
   if (quick) { K.prefs.driveLast = new Date().toISOString(); DRV.err = null; DCH.ok = true; DB.put('kv', 'prefs', K.prefs).catch(() => { }); return; }
-  const tok = await drvStartTok(); DRV.cut = false; await _ds345.apply(this, arguments);
+  const tok = await drvStartTok(), was = roots().slice(); DRV.cut = false; await _ds345.apply(this, arguments);
+  rootsKeep(was);
   DCH.ok = !DRV.err; DCH.why = DRV.err || '';
   if (!DRV.err && !DRV.cut) { DCH.tok = tok; DCH.full = t0; try { localStorage.setItem('ad-drv-full', String(t0)); } catch (e) { } } else { DCH.full = 0; } };
 }
@@ -6453,7 +6456,7 @@ async function audWork(R) {
     for (const it of R.items) { if (R.stop) break; audSay(`Opening “${it.title}”…`); let r = roots().find(x => x.id === it.id), fresh = false;
       if (!r) { r = { id: it.id, name: it.title, title: it.title, added: new Date().toISOString() }; roots().push(r); fresh = true; } if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== it.id);
       r.fromLink = true; r.ro = true; if (it.folder === false) r.isFolder = false; const was = r.acct; if (R.acct) r.acct = R.acct;
-      DRV.only = it.id; DRV.hintMonth = R.month || null; try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; if (was) r.acct = was; else delete r.acct; }
+      DRV.only = it.id; DRV.hintMonth = R.month || null; try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; const o = r; r = roots().find(x => x.id === it.id) || r; if (o !== r) rootsKeep([o]); if (was) r.acct = was; else delete r.acct; }
       if (fresh) r.off = !R.watch; else if (R.watch) r.off = false;
       if (r.bad) wsLog(it.title, 'bad', `Google Drive did not open it. Ask for access for ${GW.email || 'your Google account'}.`);
       if (DRV.err) throw Object.assign(new Error(DRV.msg || DRV.err), { code: DRV.err }); }
