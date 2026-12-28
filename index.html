@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.46.0";
+const APPV = "3.46.1";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6551,6 +6551,10 @@ const FRM = { n: 0, m: new Map(), off: false };
   stmtByFolder = once('stmt', stmtByFolder, (a, m) => a + '|' + m);
   anomalies = once('anom', anomalies, a => a.id + '|' + !!S.showOld + '|' + !!reviewModel._all, x => { const r = {}; for (const k in x) r[k] = x[k].map(f => Object.assign({}, f)); return r; });
   const _iv = invalidate; invalidate = function () { FRM.m.clear(); return _iv.apply(this, arguments); };
-  ['board', 'group', 'checks', 'checklist', 'preLock', 'bank'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = function () { if (!FRM.n) FRM.m.clear(); FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) FRM.m.clear(); } }; }); }
+  const answer = f => function () { if (!FRM.n) FRM.m.clear(); FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) FRM.m.clear(); } };
+  ['board', 'group', 'checks', 'checklist', 'preLock', 'bank'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = answer(f); });
+  missingFiles = answer(missingFiles); controlModel = answer(controlModel);
+  /* behind the new screens this page is only the engine and nobody sees it: drawing the classic pages there stopped everything for 10 s, twice per Drive check (live 28-12) */
+  const HIDDEN = IS_WEB && /[?&]engine=/.test(location.search), draw = answer(render); render = function () { if (!HIDDEN) return draw.apply(this, arguments); }; }
 </script>
 </body></html>
