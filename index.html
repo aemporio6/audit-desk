@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.46.2";
+const APPV = "3.46.3";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6555,7 +6555,8 @@ const FRM = { n: 0, m: new Map(), off: false };
   const _iv = invalidate; invalidate = function () { FRM.m.clear(); if (activeParts.memo) activeParts.memo = new Map(); return _iv.apply(this, arguments); };
   const answer = f => function () { if (!FRM.n) { FRM.m.clear(); activeParts.memo = FRM.off ? null : new Map(); } FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) { FRM.m.clear(); activeParts.memo = null; } } };
   ['board', 'group', 'checks', 'checklist', 'preLock', 'bank'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = answer(f); });
-  missingFiles = answer(missingFiles); controlModel = answer(controlModel);
+  /* heavy read-only sums, also when they are asked from elsewhere (fraudChecks alone: 15 s before, 1 s now) */
+  missingFiles = answer(missingFiles); controlModel = answer(controlModel); reviewModel = answer(reviewModel); fraudChecks = answer(fraudChecks); costSuggest = answer(costSuggest); nightFilesList = answer(nightFilesList); crData = answer(crData); acctFigures = answer(acctFigures); issuesAll = answer(issuesAll); notAudited = answer(notAudited); stockReport = answer(stockReport);
   /* behind the new screens this page is only the engine and nobody sees it: drawing the classic pages there stopped everything for 10 s, twice per Drive check (live 28-12) */
   const HIDDEN = (IS_WEB && /[?&]engine=/.test(location.search)) || (typeof AD_NIGHT !== 'undefined' && AD_NIGHT), draw = answer(render); render = function () { if (!HIDDEN) return draw.apply(this, arguments); }; }
 </script>

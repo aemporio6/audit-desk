@@ -11,7 +11,11 @@ import { GuideProvider } from './ui/guide';
 import { DataProvider } from './engine/data';
 import { ConnProvider } from './engine/conn';
 import { setFavicon } from './ui/Brand';
+import { engine } from './engine/bridge';
 setFavicon();
+engine().catch(() => { /* the page shows the message */ }); // the engine starts at once, not only after the first screen is drawn
+// seen once live (28-12): the first screen was drawn from memory but never came alive. If that happens the page opens itself again, once.
+let alive = false; setTimeout(() => { try { if (alive || sessionStorage.getItem('ad4-again')) return; sessionStorage.setItem('ad4-again', '1'); location.reload(); } catch { /* private window */ } }, 15000);
 import { Skeleton } from 'antd';
 const Today = lazy(() => import('./pages/Today'));
 const Board = lazy(() => import('./pages/Board'));
@@ -74,6 +78,7 @@ function Routed() {
 }
 
 function Root() {
+  useEffect(() => { alive = true; try { sessionStorage.removeItem('ad4-again'); } catch { /* fine */ } }, []);
   const [dark, setDark] = useState(() => { try { return localStorage.getItem('ad4-theme') === 'dark'; } catch { return false; } });
   useEffect(() => { const f = (e: Event) => setDark(!!(e as CustomEvent).detail); window.addEventListener('ad4-theme', f); return () => window.removeEventListener('ad4-theme', f); }, []);
   const t = theme(dark);
