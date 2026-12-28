@@ -33,7 +33,7 @@ const iso = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toI
 const back = (d: string, n: number) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() - n); return iso(x); };
 const end = (m: string) => { const [y, n] = m.split('-').map(Number); return `${m}-${String(new Date(y, n, 0).getDate()).padStart(2, '0')}`; };
 const addM = (m: string, n: number) => { const [y, k] = m.split('-').map(Number); const d = new Date(y, k - 1 + n, 15); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
-export const day = (d: string) => d ? new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+export const day = (d: string) => d ? new Date(d.length > 10 ? d : d + 'T12:00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
 export const perText = (p: { from: string; to: string; all?: boolean }) => (!p.from && !p.to) || p.all ? 'Everything so far' : p.from.slice(8) === '01' && p.to === end(p.to.slice(0, 7)) ? (p.from.slice(0, 7) === p.to.slice(0, 7) ? monthName(p.from.slice(0, 7)) : `${monthName(p.from.slice(0, 7))} – ${monthName(p.to.slice(0, 7))}`) : `${day(p.from)} – ${day(p.to)}`;
 // ready-made periods. “Last 7 days” counts back from the last day that is in the files, because the files come once a month
 export function presets(have: string[], days: { first: string; last: string }, closed: string): { k: string; l: string; g: string; p: Per }[] {
