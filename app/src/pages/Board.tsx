@@ -22,7 +22,7 @@ export default function Board() {
   const rows = match(base, f.state, get, a => [a.name, a.platform, a.va].join(' '));
   return (
     <Page title="Board" help="Board" sub="Every account and month. Click a box to open its money lines."
-      extra={<Space wrap><Segmented value={pv} onChange={v => setView(String(v))} options={[{ value: 'cash', label: 'Money paid' }, { value: 'ebay', label: 'eBay view (like HISAB)' }, { value: 'both', label: 'Both' }]} aria-label="Which profit to show" /><Switch checked={all} onChange={setAll} aria-label="All accounts" /><span>Older months and empty accounts</span></Space>}>
+      extra={<Space wrap><Segmented value={pv} onChange={v => setView(String(v))} options={[{ value: 'cash', label: 'Money paid' }, { value: 'ebay', label: 'eBay view (like HISAB)' }, { value: 'both', label: 'Both' }]} aria-label="Which profit to show" /><Switch checked={all} onChange={setAll} aria-label="All accounts" /><span>All months</span></Space>}>
       {(() => { const cash = board.cells.reduce((t, c) => t + c.profit, 0), ev = board.cells.reduce((t, c) => t + (c.ebayProfit ?? c.profit), 0), n = board.cells.filter(c => c.ebayProfit != null).length;
         return <Space wrap size={16} style={{ marginBottom: 14 }}>
           {pv !== 'ebay' && <Card size="small"><Statistic title="Profit – money paid (eBay Transaction report)" value={money(cash)} /></Card>}

@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.44.2";
+const APPV = "3.45.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -266,10 +266,17 @@ const DB = {
 };
 const persisted = { ok: false };
 /* v3.39 — only one tab writes the data. A second tab of the tool only shows, so an old copy in it can never overwrite newer work */
-const RO = { on: false };
-async function writerLock() { try { if (!navigator.locks || !navigator.locks.request) return; const tryOnce = () => new Promise(res => { navigator.locks.request('audit-desk-writer', { ifAvailable: true }, lock => { if (!lock) { res(false); return; } res(true); return new Promise(() => { }); }).catch(() => res(true)); });
+const RO = { on: false, release: null, wait: null, ch: null };
+// v3.45.0 — the tab you are working in can take over ("Work in this tab"): the other tab finishes the file it is reading, stops saving, and lets go
+function roWait() { try { const ac = RO.wait = new AbortController(); navigator.locks.request('audit-desk-writer', { signal: ac.signal }, () => { location.reload(); return new Promise(() => { }); }).catch(() => { }); } catch (e) { } }
+async function writerLock() { try { if (!navigator.locks || !navigator.locks.request) return; const tryOnce = () => new Promise(res => { navigator.locks.request('audit-desk-writer', { ifAvailable: true }, lock => { if (!lock) { res(false); return; } res(true); return new Promise(r => { RO.release = r; }); }).catch(() => res(true)); });
   let got = false; for (let i = 0; i < 16 && !got; i++) { got = await tryOnce(); if (!got) await new Promise(r => setTimeout(r, 500)); } /* the page before, in this same tab, may still be letting go (seen live: a reload came up read-only and nothing was saved) */
-  RO.on = !got; if (RO.on) navigator.locks.request('audit-desk-writer', () => { location.reload(); return new Promise(() => { }); }); /* when the other tab closes, this one reloads and saves again */ } catch (e) { } }
+  RO.on = !got; if (RO.on) roWait(); /* when the other tab closes, this one reloads and saves again */
+  if (typeof BroadcastChannel === 'function') { RO.ch = new BroadcastChannel('audit-desk-tabs'); RO.ch.onmessage = async ev => { const x = ev.data || {};
+    if (x.t === 'take') { if (RO.on) { if (RO.wait) { RO.wait.abort(); setTimeout(roWait, 15000); } return; } /* another waiting tab steps back, so the one you clicked in is next */
+      try { if (DRV.busy) { DRV.stop = true; for (let i = 0; i < 300 && DRV.busy; i++) await new Promise(r => setTimeout(r, 200)); DRV.stop = false; } } catch (e) { }
+      RO.on = true; if (RO.release) { RO.release(); RO.release = null; } setTimeout(roWait, 15000); /* not at once: the other tab reloads now, and this one would catch the lock again in that moment */ try { render(); } catch (e) { } }
+    if (x.t === 'signed' && typeof gwAdopt === 'function') gwAdopt(); }; } } catch (e) { } }
 
 // ---------- register (single source for every dropdown, filter and form) ----------
 const DEFAULT_REG = {
@@ -1633,8 +1640,8 @@ async function gwFetch(url, opt = {}) {
   return r;
 }
 const DAPI = 'https://www.googleapis.com/drive/v3/files';
-const FIELDS = 'id,name,mimeType,modifiedTime,size,parents,webViewLink';
-const toMeta = f => ({ id: f.id, title: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime, fileSize: f.size, size: f.size, parentId: (f.parents || [])[0], viewUrl: f.webViewLink });
+const FIELDS = 'id,name,mimeType,modifiedTime,size,parents,webViewLink,shortcutDetails';
+const toMeta = f => ({ target: f.shortcutDetails && f.shortcutDetails.targetId || undefined, targetMime: f.shortcutDetails && f.shortcutDetails.targetMimeType || undefined, id: f.id, title: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime, fileSize: f.size, size: f.size, parentId: (f.parents || [])[0], viewUrl: f.webViewLink });
 function toV3(q) { return q.replace(/parentId = '([^']+)'/g, "'$1' in parents").replace(/\btitle\b/g, 'name') + " and trashed = false"; }
 function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); }
 // same interface the Drive code already uses (search_files, get_file_metadata, download_file_content, create_file, update_file)
@@ -1719,7 +1726,7 @@ const DEFAULT_ROOTS = [
   { id: '1ee_CU-heAxheLth_2LyoU8b43iBk0Z5Pkzq4QMi6LAQ', name: 'Bizmart Uk (VA Google Sheet)' },
   { id: '1csVcx33eEm74tV9To6EcdOnAmI7x9bBA2GWF84ZNpJM', name: 'eBay STOCK (cost list)' }
 ];
-const roots = () => { if (!K.prefs.driveRoots) K.prefs.driveRoots = (typeof GW !== 'undefined' && GW.email && !/^aemporio6@gmail\.com$/i.test(GW.email)) ? [] : DEFAULT_ROOTS.slice(); if (K.prefs.driveRoots.some(r => !r || !r.id)) K.prefs.driveRoots = K.prefs.driveRoots.filter(r => r && r.id); /* a folder entry without its Drive id can never be read; it only blocked the safe-removal check */ return K.prefs.driveRoots; };
+const roots = () => { if (!K.prefs.driveRoots) K.prefs.driveRoots = (typeof GW !== 'undefined' && GW.email && !/^aemporio6@gmail\.com$/i.test(GW.email)) ? [] : DEFAULT_ROOTS.slice(); if (K.prefs.driveRoots.some(r => !r || !r.id)) K.prefs.driveRoots = K.prefs.driveRoots.filter(r => r && r.id); /* a folder entry without its Drive id can never be read; it only blocked the safe-removal check */ { const S0 = new Set(); if (K.prefs.driveRoots.some(r => S0.size === S0.add(r.id).size)) { const S1 = new Set(); K.prefs.driveRoots = K.prefs.driveRoots.filter(r => !S1.has(r.id) && S1.add(r.id)); } } /* the same link twice is one entry */ return K.prefs.driveRoots; };
 const driveId = s => { s = String(s || '').trim(); const m = s.match(/\/(?:d|folders)\/([A-Za-z0-9_-]{15,})/) || s.match(/[?&]id=([A-Za-z0-9_-]{20,})/) || s.match(/^([A-Za-z0-9_-]{20,})$/); return m ? m[1] : null; };
 async function gcall(tool, input) { const r = await DRV.mcp.callTool(GD, tool, input, { cache: false }); return r; }
 const pay = r => r && r.payload !== undefined ? r.payload : (r && r.structuredContent) || r;
@@ -1729,16 +1736,21 @@ function findB64(x, depth = 0) { // longest base64-looking string anywhere in th
 }
 function b64ToBytes(s) { s = s.replace(/[\r\n\s]/g, '').replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; const bin = atob(s); const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
 async function listChildren(id) { const out = []; let tok = null, guard = 0; do { const r = pay(await gcall('search_files', Object.assign({ query: `parentId = '${id}'`, pageSize: 100, excludeContentSnippets: true }, tok ? { pageToken: tok } : {}))); (r && r.files || []).forEach(f => { if (!out.some(x => x.id === f.id)) out.push(f); }); tok = r && r.nextPageToken && (r.files || []).length ? r.nextPageToken : null; } while (tok && ++guard < 20); return out; }
-async function walkDrive(id, path, acc, depth) {
-  if (depth > 6) return;
+async function walkDrive(id, path, acc, depth, been) {
+  if (depth > 6) return; been = been || new Set(); if (been.has(id)) return; been.add(id); // a folder reached twice (shortcut) is read once
   const kids = await listChildren(id);
-  for (const f of kids) {
-    if (f.mimeType === 'application/vnd.google-apps.folder') { if (/^audits archive$/i.test(f.title)) continue; await walkDrive(f.id, path + '/' + f.title, acc, depth + 1); }
-    else acc.push(Object.assign({ path, _parent: id }, f));
+  for (let f of kids) {
+    if (f.mimeType === 'application/vnd.google-apps.shortcut' && f.target) { // v3.45.0: a shortcut leads to the real file or folder (before, it was silently left out)
+      if (f.targetMime === 'application/vnd.google-apps.folder') { await walkDrive(f.target, path + '/' + f.title, acc, depth + 1, been); continue; }
+      let t = null; try { t = pay(await gcall('get_file_metadata', { fileId: f.target, excludeContentSnippets: true })); } catch (e) { if (e && e.code !== 'tool_error') throw e; } if (!t || !t.id) continue; f = Object.assign({}, t, { title: t.title || f.title }); }
+    if (f.mimeType === 'application/vnd.google-apps.folder') { if (/^audits archive$/i.test(f.title)) continue; await walkDrive(f.id, path + '/' + f.title, acc, depth + 1, been); }
+    else if (!acc.some(x => x.id === f.id)) acc.push(Object.assign({ path, _parent: id }, f));
   }
 }
 const GEXPORT_ = { 'application/vnd.google-apps.spreadsheet': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'], 'application/vnd.google-apps.document': ['text/plain', '.txt'] };
 const GEXPORT = new Proxy({}, { get: (t, k) => GEXPORT_[k] ? GEXPORT_[k].slice() : undefined });
+// files of a folder that is switched off are not looked for, so they are never counted as "removed from Drive"
+const offPath = f => roots().some(r => { if (!r.off) return false; const t = r.title || r.name || ''; const p = String(f.path || ''); return !!t && (p === t || p.startsWith(t + '/')); });
 async function driveSync(manual) {
   if (RO.on) return;
   if (!DRV.mcp) return;
@@ -1748,7 +1760,7 @@ async function driveSync(manual) {
   const seen = DRV.seen;
   let found = [], newOnes = 0; const out = [];
   try {
-    for (const r of roots().filter(r => (!DRV.only || r.id === DRV.only) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
+    for (const r of roots().filter(r => (DRV.only ? r.id === DRV.only : !r.off) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
       // a root can be a folder or a single file (for example a Google Sheet)
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: r.id, excludeContentSnippets: true })); } catch (e) { if (e && (e.code === 'tool_error')) { r.bad = true; continue; } throw e; }
       const n0 = found.length;
@@ -1772,7 +1784,7 @@ async function driveSync(manual) {
     if (DRV.ws) todo.forEach(f => wsLog(f.title, 'wait', 'Waiting'));
     DRV.total = todo.length; DRV.n = 0;
     for (const f of todo) {
-      if (DRV.stop) break; // asked to stop (for example: starting again from the original folder)
+      if (DRV.stop) { DRV.cut = true; break; } // asked to stop (for example: starting again from the original folder)
       DRV.n++; DRV.msg = `Reading ${DRV.n} of ${todo.length}: ${f.title}`; if (DRV.ws) wsLog(f.title, 'run', 'Downloading and reading…'); $$('.drvmsg').forEach(n => n.textContent = DRV.msg); const bar = $('#drvbar'); if (bar) bar.style.width = Math.round(100 * DRV.n / todo.length) + '%';
       try {
         const ex = GEXPORT[f.mimeType];
@@ -1795,7 +1807,7 @@ async function driveSync(manual) {
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
-    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId)); /* a file that is itself a link root is never removed */
+    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f)); /* a file that is itself a link root is never removed */
       /* v3.43.1 — SAFETY: a file is only taken out after Drive has not listed it on 3 checks over at least 2 days, and never more than 10 files (or 5 %) at once.
          Seen live 19-12: one incomplete Drive listing removed 595 of 728 files in one go. */
       const now = Date.now(), miss = K.prefs.driveMiss = K.prefs.driveMiss || {}; found.forEach(f => { delete miss[f.id]; });
@@ -1821,8 +1833,8 @@ async function driveSync(manual) {
 function safeRender() { const a = document.activeElement; if (a && ['INPUT', 'TEXTAREA', 'SELECT'].includes(a.tagName) || $('#layer').innerHTML) { $$('.drvmsg').forEach(n => n.textContent = DRV.msg); return; } render(); }
 // move a locked old month's Drive files into "Audits Archive / <Account> <month>"
 async function driveArchive(acct, m, recs) {
-  if (!DRV.mcp || !recs.some(r => r.driveId)) return '';
-  const root = roots().find(r => !r.bad && r.isFolder && !r.ro); if (!root) return '';
+  if (!DRV.mcp || !(K.prefs && K.prefs.moveLocked) || !recs.some(r => r.driveId)) return ''; /* v3.45.0: files in Google Drive stay where they are (MASTER EBAY is view only); moving happens only if it is switched on, and only inside a folder that is not view only */
+  const root = roots().find(r => !r.bad && r.isFolder && !r.ro); if (!root) return ''; { const t = root.title || root.name || ''; recs = recs.filter(r => t && (r.path === t || String(r.path || '').startsWith(t + '/'))); if (!recs.length) return ''; }
   const findOrMake = async (parent, title) => { const r = pay(await gcall('search_files', { query: `parentId = '${parent}' and title = '${title.replace(/'/g, "\\'")}' and mimeType = 'application/vnd.google-apps.folder'`, pageSize: 5, excludeContentSnippets: true })); if (r && r.files && r.files[0]) return r.files[0].id; const c = pay(await gcall('create_file', { title, contentMimeType: 'application/vnd.google-apps.folder', parentId: parent })); return c.id || (c.file && c.file.id); };
   const arch = await findOrMake(root.id, 'Audits Archive'); const sub = await findOrMake(arch, `${acct.name} ${m}`);
   for (const r of recs) if (r.driveId) { try { await gcall('update_file', { fileId: r.driveId, parentId: sub }); } catch (e) { logErr(e, 'drive move ' + r.name); } }
@@ -1834,8 +1846,8 @@ async function driveInit() {
   else { if (!(window.claude && window.claude.use)) return; try { DRV.mcp = await window.claude.use('mcp'); } catch (e) { DRV.mcp = null; } }
   if (!DRV.mcp) return;
   render(); await driveSync(false);
-  setInterval(() => driveSync(false), 30 * 60 * 1000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && K.prefs.driveLast && Date.now() - Date.parse(K.prefs.driveLast) > 30 * 60 * 1000) driveSync(false); });
+  if (!IS_WEB) setInterval(() => driveSync(false), 30 * 60 * 1000); // on the website autoCheck() below does it, also when you sign in later
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && !IS_WEB && K.prefs.driveLast && Date.now() - Date.parse(K.prefs.driveLast) > 30 * 60 * 1000) driveSync(false); });
 }
 function driveCard() {
   const inLink = IS_GAS || !!(window.claude && window.claude.use);
@@ -1925,12 +1937,13 @@ function syncStart(fixed) {
         if (first && SAVED_AT[k] && d.at && SAVED_AT[k] > d.at && JSON.stringify(d.data) !== JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; log(`Kept this device's newer ${k}; the shared copy was older.`); syncWrite(k); return; }
         if (JSON.stringify(d.data) === JSON.stringify(syncView(k))) { SYNC.base[k] = d.data; return; }
         if (k === 'picks') { const L = K.picks || {}, R = d.data || {}, U = Object.assign({}, R); let mine = 0; Object.entries(L).forEach(([x, v]) => { if (!U[x] || String(v.at || '') > String(U[x].at || '')) { U[x] = v; mine++; } }); K.picks = U; SYNC.base[k] = R; DB.put('kv', 'picks', K.picks).catch(() => { }); if (mine) syncWrite('picks'); invalidate(); return; } /* choices from both devices are kept */
+        const keep345 = k === 'prefs' && K.prefs ? { places: K.prefs.places || [], audRuns: K.prefs.audRuns || [], acctSrc: K.prefs.acctSrc || {} } : null;
         const keepRoots = k === 'prefs' ? ((K.prefs && K.prefs.driveRoots) || []).slice() : null; const keepGone = k === 'prefs' ? ((K.prefs && K.prefs.rootsGone) || []).slice() : null;
         const keepLocal = k === 'prefs' ? Object.fromEntries(LOCAL_PREFS.filter(x => K.prefs && K.prefs[x] !== undefined).map(x => [x, K.prefs[x]])) : null;
         const oldHist = k === 'history' ? Object.assign({}, K.history) : null;
         // both devices changed it: keep both sets of changes (3-way merge against the last shared copy)
         if (SYNC.dirty[k] && SYNC.base[k] !== undefined) { CQ.on = true; CQ.list = []; try { K[k] = merge3(SYNC.base[k], k === 'prefs' ? syncView(k) : K[k], d.data); } finally { CQ.on = false; } if (CQ.list.length && typeof queueConflicts === 'function') queueConflicts(k, CQ.list, 'other device'); SYNC.base[k] = d.data; syncPush([k]); }
-        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keepRoots) { const gone = new Set([...(K.prefs.rootsGone || []), ...(keepGone || [])]); K.prefs.rootsGone = [...gone]; const R = K.prefs.driveRoots = (K.prefs.driveRoots || []).filter(x => !gone.has(x.id)); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id) && r.added && Date.parse(r.added) > (d.at || 0) - 864e5) R.push(r); }); } /* only a recently added folder/link is kept back; a removed one never returns */ /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
+        else { K[k] = k === 'prefs' ? Object.assign({}, d.data) : d.data; SYNC.base[k] = d.data; SYNC.dirty[k] = false; } if (keepLocal) Object.assign(K.prefs, keepLocal); if (keep345) join345(keep345, d.at || 0); if (keepRoots) { const gone = new Set([...(K.prefs.rootsGone || []), ...(keepGone || [])]); K.prefs.rootsGone = [...gone]; const R = K.prefs.driveRoots = (K.prefs.driveRoots || []).filter(x => !gone.has(x.id)); keepRoots.forEach(r => { if (!R.some(x => x.id === r.id) && !gone.has(r.id) && r.added && Date.parse(r.added) > (d.at || 0) - 864e5) R.push(r); }); } /* only a recently added folder/link is kept back; a removed one never returns */ /* a folder or link added here is never dropped by an older copy */ if (k === 'prefs' && fixedGuard()) syncPush(['acc']); if (k === 'acc') { if (fixedGuard()) syncPush(['acc']); reattach(); repairOrphans(); autoMerge(); } if (oldHist) Object.keys(oldHist).filter(x => !K.history[x]).forEach(x => historyBack(x, false, true)); if (k === 'locks' || k === 'history') setTimeout(() => archiveOld(), 500);
         if (k === 'reg') Object.keys(DEFAULT_REG).forEach(x => { if (!K.reg[x]) K.reg[x] = DEFAULT_REG[x].slice(); });
         DB.put('kv', k, K[k]).catch(() => { });
         if (typeof snap === 'function') { UNDO.stack = [snap()]; UNDO.i = 0; }
@@ -3535,7 +3548,8 @@ document.addEventListener('change', ev => { const t = ev.target; if (t && (t.dat
 
 // v3.0 — optional "stay connected": a tiny helper (Cloudflare Worker you own) renews the Google pass by itself,
 // so the "Tap to reconnect" bar does not come back. The Google client secret lives ONLY in that helper, never in this page.
-const WK = { get url() { try { return localStorage.getItem('ad-worker') || ''; } catch (e) { return ''; } }, get rt() { try { return localStorage.getItem('ad-rt') || ''; } catch (e) { return ''; } } };
+const WK_OWN = /^(audit\.moreorderz\.com|aemporio6\.github\.io)$/.test(location.hostname) ? 'https://audit-desk-token.aemporio6.workers.dev' : ''; // the owner's own helper: its address never has to be pasted again
+const WK = { get url() { try { return localStorage.getItem('ad-worker') || WK_OWN; } catch (e) { return WK_OWN; } }, get rt() { try { return localStorage.getItem('ad-rt') || ''; } catch (e) { return ''; } } };
 let SILENT = null;
 async function wkPost(path, body) {
   const r = await fetch(WK.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -6083,7 +6097,7 @@ window.AD_API.status = () => { const ok = f => { try { return f(); } catch (e) {
     google: { on: !!ok(() => gwOk()), email: ok(() => GW.email) || '', web: typeof IS_WEB !== 'undefined' && !!IS_WEB },
     drive: { folders: ok(() => roots().length) || 0, busy: !!(typeof DRV !== 'undefined' && DRV.busy), msg: String((typeof DRV !== 'undefined' && DRV.msg) || '').replace(/<[^>]+>/g, '').slice(0, 200), files: FILES.length },
     server: { up: typeof SRV !== 'undefined' ? SRV.up : null, last: typeof SRV !== 'undefined' ? SRV.last : null, err: typeof SRV !== 'undefined' ? String(SRV.err || '') : '' },
-    helper: { on: !!ok(() => WK.url) }, locks: Object.keys(K.locks || {}).length, cutoffDay: K.prefs.cutoffDay || 10,
+    helper: { on: !!ok(() => WK.url && WK.rt && HK()) }, locks: Object.keys(K.locks || {}).length, cutoffDay: K.prefs.cutoffDay || 10,
     errors: (K.errors || []).slice(0, 5).map(e => ({ at: e.at || '', m: String(e.m || e.msg || e.message || '').slice(0, 160) })) }); };
 
 // v3.29 — every change line also goes to the server journal (append-only, hash chain). Lines wait on this device until the
@@ -6311,5 +6325,173 @@ function privClean(rec) { if (!rec || !rec.parts) return 0; let n = 0;
 { const _ik = intake; intake = async function (file, hint, path) {
     if (PRIV_NAME.test((file && file.name) || '')) return { rec: null, msgs: [{ t: 'grey', m: `“${file.name}” looks like private data (logins / passwords / card or bank details) – left out, not read.` }] };
     const r = await _ik.apply(this, arguments); try { if (r && r.rec && privClean(r.rec)) { await DB.put('files', r.rec.id, r.rec).catch(() => { }); invalidate(); (r.msgs = r.msgs || []).push({ t: 'grey', m: 'Private columns or tabs (logins, card or bank details) were left out.' }); } } catch (e) { logErr(e, 'private'); } return r; }; }
+/* v3.45.0 — Google Drive inside the new screens, "Start audit", a connection that stays, and an honest "last checked".
+   Found live 27-12: after the move to the own address Google was only connected for an hour, nothing said so, and nothing was read for 8 days. */
+const D3 = 'https://www.googleapis.com/drive/v3/', GFOLDER = 'application/vnd.google-apps.folder', GSHORT = 'application/vnd.google-apps.shortcut';
+const jx = o => JSON.stringify(o), own345 = () => (K.prefs.viewAs || 'Owner') === 'Owner';
+const QUICK_MIN = 5, FULL_MIN = 180;
+const DCH = { get tok() { try { return localStorage.getItem('ad-drv-tok') || ''; } catch (e) { return ''; } }, set tok(v) { try { v ? localStorage.setItem('ad-drv-tok', v) : localStorage.removeItem('ad-drv-tok'); } catch (e) { } }, full: 0, look: 0, ok: null, why: '' };
+try { DCH.full = +localStorage.getItem('ad-drv-full') || 0; } catch (e) { }
+const wait345 = ms => new Promise(r => setTimeout(r, ms));
+async function drvFree(stop) { if (stop && DRV.busy) DRV.stop = true; for (let i = 0; i < 4500 && DRV.busy; i++) await wait345(200); if (stop) DRV.stop = false; return !DRV.busy; }
+
+// ---- connection -------------------------------------------------------------------------------------------------
+// another tab signed in: take its pass over instead of asking again
+async function gwAdopt() { try { const t = JSON.parse(localStorage.getItem('ad-gtok') || 'null'); if (t && t.exp > Date.now() + 60000) { GW.token = t.t; GW.exp = t.exp; GW.need = false; await gwAfterLogin(); } } catch (e) { } }
+const gwTell = () => { try { if (RO.ch) RO.ch.postMessage({ t: 'signed' }); } catch (e) { } };
+// the account you pick must be the one this tool's data belongs to; a wrong pick changes nothing
+async function gwWho(token) { try { const r = await fetch(D3 + 'about?fields=user', { headers: { Authorization: 'Bearer ' + token } }); const j = await r.json(); return String((j.user && j.user.emailAddress) || '').toLowerCase(); } catch (e) { return ''; } }
+function gwMine() { try { return (localStorage.getItem('ad-data-for') || '').toLowerCase(); } catch (e) { return ''; } }
+const POP = { popup_failed_to_open: 'The browser stopped the Google window. Allow pop-ups for this address (icon at the right of the address bar), then press Connect again.', popup_closed: 'The Google window was closed before it was finished. Press Connect again.', access_denied: 'Google did not get your OK. Press Connect again and choose Allow.' };
+async function gwConnect(keep) {
+  if (!(await gwLoadLib()) || !(window.google && google.accounts && google.accounts.oauth2)) return { ok: false, why: 'Google sign-in could not load. Check the internet connection.' };
+  const stay = keep && !!WK.url && !!google.accounts.oauth2.initCodeClient, scope = 'https://www.googleapis.com/auth/drive openid email' + (stay && own345() ? ' https://www.googleapis.com/auth/gmail.send' : '');
+  const got = await new Promise(res => {
+    const base = { client_id: GCLIENT, scope, login_hint: GW.email || gwMine() || undefined, error_callback: e => res({ err: (e && e.type) || 'popup_closed' }) };
+    try { if (stay) google.accounts.oauth2.initCodeClient(Object.assign({ ux_mode: 'popup', callback: r => res(r && r.code ? { code: r.code } : { err: (r && r.error) || 'access_denied' }) }, base)).requestCode();
+      else google.accounts.oauth2.initTokenClient(Object.assign({ callback: r => res(r && r.access_token ? { t: r.access_token, s: +r.expires_in || 3600 } : { err: (r && r.error) || 'access_denied' }) }, base)).requestAccessToken({ prompt: GW.email ? '' : 'consent' }); }
+    catch (e) { res({ err: String(e.message || e) }); } });
+  if (got.err) return { ok: false, code: got.err, why: POP[got.err] || `Google said: ${got.err}` };
+  let rt = '', hk = '';
+  if (got.code) { let x = null; try { x = await wkPost('/exchange', { code: got.code }); } catch (e) { }
+    if (!x || !x.ok || !x.j.access_token) return { ok: false, code: 'helper', why: `The helper that keeps Google connected did not answer (${(x && x.j && x.j.error) || 'not reachable'}). Press “Only for now” to go on; the tool tries again next time.` };
+    got.t = x.j.access_token; got.s = +x.j.expires_in || 3600; rt = x.j.refresh_token || ''; hk = x.j.helper_key || ''; }
+  const who = await gwWho(got.t), mine = gwMine();
+  if (who && mine && who !== mine) return { ok: false, code: 'other_account', why: `You chose ${who}. The data of this tool belongs to ${mine}. Nothing was changed – press Connect again and choose ${mine}. (To audit files of ${who}, share the folder with ${mine}.)` };
+  try { if (rt) localStorage.setItem('ad-rt', rt); if (hk) localStorage.setItem('ad-wkkey', hk); } catch (e) { }
+  GW.token = got.t; GW.exp = Date.now() + (got.s - 120) * 1000; GW.need = false; try { localStorage.setItem('ad-gtok', jx({ t: GW.token, exp: GW.exp })); } catch (e) { }
+  const stays = !!(WK.url && WK.rt); log(`Google connected${stays ? ' – it now stays connected on this device' : ' for about an hour'}`);
+  gwAfterLogin().then(() => gwTell()).catch(e => logErr(e, 'after sign-in'));
+  if (stays && hk) setTimeout(async () => { try { await helperSync(true); if (srvOwner() && !SRV.up) await srvStart(); await helperServerLink(false); } catch (e) { logErr(e, 'helper after connect'); } }, 4000);
+  return { ok: true, keep: stays, email: who, why: stay && !stays ? 'Connected for about an hour. Google did not give the lasting key this time, so you will be asked once more.' : '' };
+}
+// load Google's sign-in script early: the window must open in the same moment as your click
+if (IS_WEB && !(typeof AD_NIGHT !== 'undefined' && AD_NIGHT)) setTimeout(() => { if (!gwOk() || !WK.rt) gwLoadLib(); }, 1500);
+
+// ---- the check that really runs by itself ---------------------------------------------------------------------------
+// every 5 minutes one small question to Google ("did anything change?"); the folders are only walked when something did, or every 3 hours
+async function drvStartTok() { try { const j = await (await gwFetch(D3 + 'changes/startPageToken?supportsAllDrives=true')).json(); return j.startPageToken || ''; } catch (e) { return ''; } }
+async function drvChanged() { let tok = DCH.tok, n = 0, g = 0; if (!tok) return -1;
+  do { const j = await (await gwFetch(`${D3}changes?pageToken=${encodeURIComponent(tok)}&pageSize=1000&includeItemsFromAllDrives=true&supportsAllDrives=true&fields=nextPageToken,newStartPageToken,changes(fileId,removed,file(name,mimeType))`)).json();
+    (j.changes || []).forEach(c => { if (!(c.file && /^Audit Desk (data|member data|backup|app)/i.test(c.file.name || ''))) n++; }); if (j.newStartPageToken) { DCH.next = j.newStartPageToken; return n; } tok = j.nextPageToken; } while (tok && ++g < 20); return n || -1; }
+{ const _ds345 = driveSync; driveSync = async function (manual) {
+  if (DRV.only || !IS_WEB || DRV.mcp !== GDRIVE || RO.on || DRV.busy) return _ds345.apply(this, arguments);
+  const t0 = Date.now(); let quick = false;
+  if (!manual && DCH.full && t0 - DCH.full < FULL_MIN * 60e3) { try { const n = await drvChanged(); if (n === 0) { DCH.tok = DCH.next; quick = true; } } catch (e) { if (e && e.code === 'needs_reauth') { DCH.ok = false; DCH.why = 'needs_reauth'; return; } } }
+  DCH.look = t0;
+  if (quick) { K.prefs.driveLast = new Date().toISOString(); DRV.err = null; DCH.ok = true; DB.put('kv', 'prefs', K.prefs).catch(() => { }); return; }
+  const tok = await drvStartTok(); DRV.cut = false; await _ds345.apply(this, arguments);
+  DCH.ok = !DRV.err; DCH.why = DRV.err || '';
+  if (!DRV.err && !DRV.cut) { DCH.tok = tok; DCH.full = t0; try { localStorage.setItem('ad-drv-full', String(t0)); } catch (e) { } } else { DCH.full = 0; } };
+}
+async function autoCheck() { try {
+  if (!IS_WEB || RO.on || DRV.busy || AUD.run || (typeof AD_NIGHT !== 'undefined' && AD_NIGHT) || navigator.onLine === false) return;
+  if (Date.now() - DCH.look < QUICK_MIN * 60e3 - 5000) return;
+  if (!gwOk()) { if (!(WK.url && WK.rt) || !(await gwSilent())) { DCH.ok = false; DCH.why = 'needs_reauth'; return; } if (!DRV.mcp || !SYNC.db) { DCH.look = Date.now(); await gwAfterLogin(); return; } }
+  if (DRV.mcp) await driveSync(false); } catch (e) { logErr(e, 'auto check'); } }
+if (IS_WEB) { setInterval(autoCheck, 60e3); addEventListener('online', () => { DCH.look = 0; setTimeout(autoCheck, 3000); }); document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(autoCheck, 1500); }); }
+
+// ---- look around in Google Drive ------------------------------------------------------------------------------------
+const DF = 'id,name,mimeType,modifiedTime,size,parents,webViewLink,driveId,shortcutDetails,owners(displayName,emailAddress),ownedByMe';
+const drvPriv = f => PRIV_NAME.test(f.name || '');
+const drvCan = m => !/^application\/vnd\.google-apps\./.test(m || '') || !!GEXPORT[m] || m === GFOLDER;
+function drvState(id, name, mime, modified) { if (PRIV_NAME.test(name || '')) return 'private'; if (!drvCan(mime)) return 'skip'; const o = FILES.find(x => x.driveId === id); if (!o) return 'new'; const was = (DRV.seen || {})[id] || o.driveModified; return was && modified && Date.parse(modified) > Date.parse(was) ? 'changed' : 'read'; }
+function drvUse(id) { const o = FILES.find(x => x.driveId === id); if (!o) return ''; const s = [...new Set(o.parts.filter(p => p.acct && p.acct !== '*' && !p.ignored && !p.notNeeded).map(p => { const a = acctById(p.acct); return a ? a.name + (p.month ? ' · ' + MLL(p.month) : '') : ''; }).filter(Boolean))]; return s.slice(0, 3).join(', ') + (s.length > 3 ? ` +${s.length - 3}` : ''); }
+function drvRow(f) { const sc = f.shortcutDetails, id = (sc && sc.targetId) || f.id, mime = (sc && sc.targetMimeType) || f.mimeType, folder = mime === GFOLDER;
+  return { id, title: f.name || '(no name)', folder, mime, modified: f.modifiedTime || '', size: +f.size || 0, owner: f.ownedByMe ? 'me' : ((f.owners || [])[0] || {}).displayName || '', ownerMail: ((f.owners || [])[0] || {}).emailAddress || '', url: f.webViewLink || '', shortcut: !!sc, drive: f.driveId || '', parent: (f.parents || [])[0] || '', state: folder ? '' : drvState(id, f.name, mime, sc ? '' : f.modifiedTime), use: folder ? '' : drvUse(id) }; }
+const dq = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+async function drvAsk(q, page, order) { const u = new URL(DAPI); u.searchParams.set('q', q + ' and trashed = false'); u.searchParams.set('pageSize', '200'); u.searchParams.set('fields', `nextPageToken,incompleteSearch,files(${DF})`); u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true'); if (/ in parents|name contains/.test(q)) u.searchParams.set('corpora', 'allDrives'); if (order) u.searchParams.set('orderBy', order); if (page) u.searchParams.set('pageToken', page);
+  const j = await (await gwFetch(u)).json(); return { rows: (j.files || []).map(drvRow), next: j.nextPageToken || '', part: !!j.incompleteSearch }; }
+const drvErr = e => ({ ok: false, code: (e && e.code) || 'error', why: e && e.code === 'needs_reauth' ? 'Google is not connected.' : /404|notFound/i.test(String(e && e.message)) ? `This folder is not there any more, or it is not shared with ${GW.email || 'your Google account'}.` : navigator.onLine === false ? 'No internet connection.' : 'Google Drive did not answer. Try again.' });
+// folders and drives you opened: remembered for ever, on every device
+function places() { const P = K.prefs; if (!Array.isArray(P.places)) P.places = []; return P.places; }
+function placeSee(o) { if (!o || !o.id) return; const L = places(); let p = L.find(x => x.id === o.id); if (!p) { p = { id: o.id, first: new Date().toISOString(), n: 0 }; L.push(p); } if (o.title) p.title = String(o.title).slice(0, 160); p.kind = o.kind || p.kind || 'folder'; if (Array.isArray(o.path)) p.path = o.path.slice(0, 10).map(x => ({ id: String(x.id), title: String(x.title).slice(0, 120) })); p.last = new Date().toISOString(); p.n = (p.n || 0) + 1;
+  const keep = new Set(roots().map(r => r.id)); const loose = L.filter(x => !x.pin && !keep.has(x.id)).sort((a, b) => String(b.last).localeCompare(String(a.last))); if (loose.length > 60) { const drop = new Set(loose.slice(60).map(x => x.id)); P_set(L.filter(x => !drop.has(x.id))); } save('prefs'); }
+function P_set(L) { K.prefs.places = L; }
+Object.assign(window.AD_API, {
+  conn: () => { const L = roots(), on = !!gwOk(), last = K.prefs.driveLast || '', news = L.map(r => r.lastNew || '').sort().pop() || '';
+    return jx({ version: APPV, web: IS_WEB, viewAs: K.prefs.viewAs || 'Owner', google: { on, email: GW.email || '', until: on ? GW.exp : 0, keep: !!(WK.url && WK.rt), canKeep: !!WK.url, mine: gwMine() }, ro: RO.on, roWhy: RO.why || '',
+      drive: { busy: !!DRV.busy, msg: String(DRV.msg || '').replace(/<[^>]+>/g, '').slice(0, 200), n: DRV.n || 0, total: DRV.total || 0, err: DRV.err || '', last, lastNew: news, folders: L.filter(r => !r.off).length, bad: L.filter(r => r.bad).length, files: FILES.filter(f => !f._hist).length, ok: DCH.ok }, server: { at: (SRV.last && SRV.last.at) || '', version: (SRV.last && SRV.last.version) || 0, up: SRV.up } }); },
+  connect: async keep => jx(await gwConnect(keep !== false).catch(e => ({ ok: false, why: String(e.message || e) }))),
+  disconnect: () => { try { ['ad-rt', 'ad-gtok'].forEach(k => localStorage.removeItem(k)); } catch (e) { } GW.token = null; GW.exp = 0; return jx({ ok: true }); },
+  takeOver: async () => { if (!RO.on) return jx({ ok: true }); if (RO.why === 'files') return jx({ ok: false, why: ['The saved files could not be opened. Close other programs and reload.'] }); if (!RO.ch) return jx({ ok: false, why: ['This browser cannot do it. Close the other tab.'] }); RO.ch.postMessage({ t: 'take' }); return jx({ ok: true }); },
+  checkNow: async () => { if (RO.on) return jx({ ok: false, why: ['Work in this tab first'] }); if (!gwOk() && !(await gwSilent())) return jx({ ok: false, code: 'needs_reauth', why: ['Google is not connected'] }); if (!DRV.mcp) DRV.mcp = GDRIVE; if (!DRV.busy) driveSync(true).catch(e => logErr(e, 'check now')); return jx({ ok: true }); },
+  drvList: async (kind, id, page, order) => { try { if (kind === 'drives') { const j = await (await gwFetch(D3 + 'drives?pageSize=100')).json(); return jx({ ok: true, rows: (j.drives || []).map(d => ({ id: d.id, title: d.name, folder: true, mime: GFOLDER, modified: '', size: 0, owner: 'shared drive', ownerMail: '', url: '', shortcut: false, drive: d.id, parent: '', state: '', use: '' })), next: '' }); }
+      const q = kind === 'shared' ? 'sharedWithMe = true' : `'${dq(kind === 'mine' ? 'root' : id)}' in parents`; return jx(Object.assign({ ok: true }, await drvAsk(q, page, order || 'folder,name_natural'))); } catch (e) { return jx(drvErr(e)); } },
+  drvFind: async (text, page) => { try { const w = String(text || '').trim().split(/\s+/).filter(Boolean).slice(0, 6); if (!w.length) return jx({ ok: true, rows: [], next: '' }); const r = await drvAsk(w.map(x => `name contains '${dq(x)}'`).join(' and '), page); r.rows.sort((a, b) => Number(b.folder) - Number(a.folder)); return jx(Object.assign({ ok: true }, r)); } catch (e) { return jx(drvErr(e)); } },
+  // where is this folder? (used for a pasted link and for a search hit)
+  drvPath: async id => { try { const did = driveId(id) || id, path = []; let cur = did, me = null;
+      const get = async x => { try { return await (await gwFetch(`${DAPI}/${encodeURIComponent(x)}?fields=${encodeURIComponent(DF)}&supportsAllDrives=true`)).json(); } catch (e) { if (e && e.code === 'needs_reauth') throw e; return null; } };
+      for (let i = 0; i < 10 && cur; i++) { const f = await get(cur); if (!f || !f.id) break; if (!me && f.shortcutDetails && f.shortcutDetails.targetId) { cur = f.shortcutDetails.targetId; continue; } if (!me) me = drvRow(f);
+        let nm = f.name; if (f.driveId && f.driveId === f.id) { try { nm = (await (await gwFetch(`${D3}drives/${f.id}?fields=name`)).json()).name || nm; } catch (e) { } } path.unshift({ id: f.id, title: nm }); cur = (f.parents || [])[0] || ''; }
+      return jx({ ok: !!me, me, path, why: me ? '' : `Not found, or not shared with ${GW.email || 'your Google account'}.` }); } catch (e) { return jx(drvErr(e)); } },
+  drvPlaces: () => { const R = roots(), L = places(), out = L.map(p => Object.assign({}, p)); R.forEach(r => { let o = out.find(x => x.id === r.id); if (!o) { o = { id: r.id, kind: r.isFolder === false ? 'file' : 'folder', first: r.added || '', last: r.lastRead || '', n: 0 }; out.push(o); } o.title = r.title || r.name || o.title || r.id; if (r.isFolder === false) o.kind = 'file'; o.root = { on: !r.off, lastRead: r.lastRead || '', count: r.count || 0, bad: !!r.bad, lastNew: r.lastNew || '', newTotal: r.newTotal || 0 }; });
+    return jx(out.map(o => ({ id: o.id, title: o.title || o.id, kind: o.kind || 'folder', path: o.path || [], pin: !!o.pin, last: o.last || '', n: o.n || 0, root: o.root || null }))); },
+  drvSee: oJ => { placeSee(JSON.parse(oJ)); return jx({ ok: true }); },
+  drvPin: (id, on) => { const p = places().find(x => x.id === id); if (p) { p.pin = !!on; save('prefs'); } else if (on) { const r = roots().find(x => x.id === id); places().push({ id, title: r ? r.title || r.name : id, kind: r && r.isFolder === false ? 'file' : 'folder', pin: true, first: new Date().toISOString(), last: new Date().toISOString(), n: 1 }); save('prefs'); } return jx({ ok: true }); },
+  drvForget: id => { P_set(places().filter(x => x.id !== id)); save('prefs'); return jx({ ok: true }); },
+  // "read by itself": on = checked every few minutes; off = left alone, what was read stays in the audit
+  drvWatch: (id, title, on, kind) => { if (!own345()) return jx({ ok: false, why: ['Only the Owner changes this'] }); if (RO.on) return jx({ ok: false, why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] }); if (!/^[A-Za-z0-9_-]{10,}$/.test(String(id))) return jx({ ok: false, why: ['Not a Drive folder'] }); let r = roots().find(x => x.id === id);
+    if (on) { if (!r) { r = { id, name: title || 'Drive folder', title: title || '', added: new Date().toISOString() }; roots().push(r); } r.fromLink = true; r.ro = true; r.off = false; r.bad = false; if (kind === 'file') r.isFolder = false; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== id); DCH.full = 0; } else if (r) r.off = true;
+    save('prefs'); changeLog('drive', title || id, null, on ? 'read by itself' : 'not read by itself', 'Google Drive'); try { helperSync(true); } catch (e) { } return jx({ ok: true }); },
+});
+
+// ---- Start audit ----------------------------------------------------------------------------------------------------
+// choose an account and month (or let the files say), choose folders or files, and see what was read, what it gives and what is still missing
+const AUD = { run: null, last: null };
+// opened folders, audits and each account's folder made here since the shared copy was written are kept when a copy from another device arrives
+function join345(L, at) { const P = K.prefs, since = at - 864e5; const mix = (mine, theirs, when) => { const o = (theirs || []).slice(); mine.forEach(x => { const i = o.findIndex(y => y.id === x.id); if (i > -1) { if (String(x[when] || '') > String(o[i][when] || '')) o[i] = x; } else if (Date.parse(x[when] || '') > since) o.push(x); }); return o; };
+  P.places = mix(L.places, P.places, 'last'); P.audRuns = mix(L.audRuns, P.audRuns, 'at').sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 25); P.acctSrc = Object.assign({}, L.acctSrc, P.acctSrc || {}); }
+function audRuns() { if (!Array.isArray(K.prefs.audRuns)) K.prefs.audRuns = []; return K.prefs.audRuns; }
+const audSay = m => { if (AUD.run) AUD.run.msg = m; };
+async function audWork(R) {
+  const t0 = Date.now();
+  try {
+    if (DRV.busy) { audSay('Finishing the file the automatic check is reading, then your audit starts…'); await drvFree(true); DCH.full = 0; }
+    if (!gwOk() && !(await gwSilent())) throw Object.assign(new Error('Google is not connected'), { code: 'needs_reauth' });
+    if (!DRV.mcp) DRV.mcp = GDRIVE; WS.on = true; WS.ids = new Set(); WS.log = []; WS.busy = true; /* keeps collecting after the first file */ WS.collect = true; DRV.ws = true;
+    for (const it of R.items) { if (R.stop) break; audSay(`Opening “${it.title}”…`); let r = roots().find(x => x.id === it.id), fresh = false;
+      if (!r) { r = { id: it.id, name: it.title, title: it.title, added: new Date().toISOString() }; roots().push(r); fresh = true; } if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== it.id);
+      r.fromLink = true; r.ro = true; if (it.folder === false) r.isFolder = false; const was = r.acct; if (R.acct) r.acct = R.acct;
+      DRV.only = it.id; DRV.hintMonth = R.month || null; try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; if (was) r.acct = was; else delete r.acct; }
+      if (fresh) r.off = !R.watch; else if (R.watch) r.off = false;
+      if (r.bad) wsLog(it.title, 'bad', `Google Drive did not open it. Ask for access for ${GW.email || 'your Google account'}.`);
+      if (DRV.err) throw Object.assign(new Error(DRV.msg || DRV.err), { code: DRV.err }); }
+  } catch (e) { logErr(e, 'start audit'); R.err = e && e.code === 'needs_reauth' ? 'Google is not connected. Connect it, then press “Audit again”.' : String((e && e.message) || e); }
+  finally { DRV.ws = false; WS.busy = false; WS.collect = false; DRV.only = null; DRV.stop = false; }
+  invalidate(); R.ids = [...WS.ids]; R.log = WS.log.slice(-400).map(x => ({ name: x.name, st: x.st === 'wait' ? 'skip' : x.st, msg: x.msg || '' })); WS.on = false;
+  R.ms = Date.now() - t0; R.st = R.stop ? 'stopped' : R.err ? 'error' : 'done'; R.msg = '';
+  const keys = audKeys(R.ids); R.keys = keys; const L = audRuns(); L.unshift({ id: R.id, at: R.at, acct: R.acct, month: R.month, items: R.items.slice(0, 12).map(x => ({ id: x.id, title: x.title.slice(0, 80), folder: x.folder })), nItems: R.items.length, files: R.ids.length, keys: keys.slice(0, 40), nKeys: keys.length, ms: R.ms, st: R.st, watch: R.watch }); K.prefs.audRuns = L.slice(0, 25);
+  if (R.acct && R.st === 'done' && R.ids.length) { K.prefs.acctSrc = K.prefs.acctSrc || {}; K.prefs.acctSrc[R.acct] = R.items.slice(0, 12); }
+  changeLog('audit', R.items.map(x => x.title).join(', ').slice(0, 160), null, `${R.ids.length} files · ${keys.length} account-months`, 'Start audit'); await save('prefs'); AUD.last = R; AUD.run = null;
+}
+function audKeys(ids) { const I = new Set(ids), k = new Set(); FILES.forEach(f => { if (!I.has(f.id)) return; f.parts.forEach(p => { if (p.acct && p.acct !== '*' && p.month && !p.ignored && p.kind !== 'unknown' && !p.notNeeded && acctById(p.acct)) k.add(p.acct + '|' + p.month); }); }); return [...k].sort((a, b) => a.split('|')[1] < b.split('|')[1] ? 1 : -1); }
+function audNeed(acct, m) { let S = []; try { S = steps(acct, m).S; } catch (e) { } return S.filter(s => s.kind).map(s => ({ k: s.k, t: s.t, need: !!s.need, done: !!s.done, skipped: !!s.skipped, why: s.why || '', how: (s.how || []).map(x => String(x).replace(/<[^>]+>/g, '')), files: s.done ? [...new Set(FILES.filter(f => !f._hist && f.parts.some(p => p.kind === s.kind && (s.kind === 'stock_cost' || p.acct === acct) && (s.kind === 'va_sheet' || s.kind === 'stock_cost' || p.month === m) && !p.replacedBy && !p.ignored)).map(f => f.name))].slice(0, 4) : [] })); }
+function audResult(R) { let B = { cells: [], accounts: [] }; try { B = JSON.parse(window.AD_API.board(true)); } catch (e) { logErr(e, 'audit result'); } const C = {}; B.cells.forEach(c => { C[c.acct + '|' + c.month] = c; });
+  const rows = (R.keys || []).map(k => { const [a, m] = k.split('|'), x = acctById(a); if (!x) return null; const c = C[k]; let A = null; try { A = getAudit(a, m); } catch (e) { } const need = audNeed(a, m);
+    return { acct: a, name: x.name || a, platform: x.Platform || '', month: m, status: c ? c.status : 'none', profit: c ? c.profit : null, ebay: c ? c.ebayProfit : null, sales: A && A.sums ? Math.round(A.sums.gross || 0) : null, orders: A && A.orders ? A.orders.filter(o => o.qty > 0 && o.date).length : 0, noCost: c ? c.noCost || 0 : 0, bad: c ? c.bad : 0, warn: c ? c.warn : 0, missing: need.filter(s => s.need && !s.done).map(s => s.t), mine: (!R.acct || R.acct === a) && (!R.month || R.month === m) }; }).filter(Boolean);
+  const I = new Set(R.ids || []), ask = []; FILES.forEach(f => { if (!I.has(f.id)) return; f.parts.forEach((p, i) => { if (p.ignored || p.notNeeded || p.kind === 'unknown') return; if (p.waiting || (!p.acct && !['ae_orders', 'ae_refunds', 'statement', 'stock_cost'].includes(p.kind))) ask.push({ fid: f.id, i, file: f.name, sheet: p.sheet || '', label: KIND_LABEL[p.kind] || p.kind, month: p.month || '' }); }); });
+  return { rows, ask: ask.slice(0, 200), nAsk: ask.length }; }
+Object.assign(window.AD_API, {
+  audStart: async oJ => { const o = JSON.parse(oJ); if (!own345()) return jx({ ok: false, why: ['Only the Owner starts an audit'] }); if (RO.on) return jx({ ok: false, code: 'ro', why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] }); if (AUD.run) return jx({ ok: false, why: ['An audit is already running'] });
+    const items = (o.items || []).filter(x => x && /^[A-Za-z0-9_-]{10,}$/.test(String(x.id))).filter((x, i, A) => A.findIndex(y => y.id === x.id) === i).slice(0, 60).map(x => ({ id: String(x.id), title: String(x.title || 'Drive file').slice(0, 160), folder: x.folder !== false })); if (!items.length) return jx({ ok: false, why: ['Choose a folder or a file first'] });
+    if (o.acct && !acctById(o.acct)) return jx({ ok: false, why: ['Account not found'] }); if (o.month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.month)) return jx({ ok: false, why: ['Choose a month'] });
+    if (!gwOk() && !(await gwSilent())) return jx({ ok: false, code: 'needs_reauth', why: ['Google is not connected'] });
+    const R = AUD.run = { id: 'r' + Date.now().toString(36), at: new Date().toISOString(), acct: o.acct || '', month: o.month || '', items, watch: o.watch !== false, st: 'run', msg: 'Starting…', ids: [], log: [], keys: [] }; audWork(R).catch(e => { logErr(e, 'audit run'); R.st = 'error'; R.err = String(e.message || e); AUD.last = R; AUD.run = null; }); return jx({ ok: true, id: R.id }); },
+  audLive: () => { const R = AUD.run; if (!R) return jx(AUD.last ? { id: AUD.last.id, st: AUD.last.st, err: AUD.last.err || '' } : null); const L = WS.log, nd = L.filter(x => x.st === 'done' || x.st === 'bad').length; return jx({ id: R.id, st: 'run', msg: DRV.busy && DRV.msg ? String(DRV.msg).replace(/<[^>]+>/g, '') : R.msg, n: nd, total: L.length, acct: R.acct, month: R.month, items: R.items, log: L.slice(-60).reverse().map(x => ({ name: x.name, st: x.st, msg: String(x.msg || '').replace(/<[^>]+>/g, '') })) }); },
+  audStop: () => { if (AUD.run) { AUD.run.stop = true; DRV.stop = true; drvFree(true); } return jx({ ok: true }); },
+  audShow: id => { let R = AUD.last && AUD.last.id === id ? AUD.last : null; if (!R) { const x = audRuns().find(y => y.id === id); if (!x) return 'null'; const I = new Set(x.items.map(y => y.id)); const names = x.items.map(y => y.title); const ids = FILES.filter(f => !f._hist && (I.has(f.driveId) || names.some(n => String(f.path || '') === n || String(f.path || '').startsWith(n + '/')))).map(f => f.id); R = Object.assign({}, x, { ids, log: [] }); }
+    return jx(Object.assign({ id: R.id, at: R.at, acct: R.acct, month: R.month, items: R.items, st: R.st, err: R.err || '', ms: R.ms, files: (R.ids || []).length, log: (R.log || []).map(x => ({ name: x.name, st: x.st, msg: String(x.msg || '').replace(/<[^>]+>/g, '') })) }, audResult(R))); },
+  audRuns: () => jx(audRuns().map(r => Object.assign({}, r, { acctName: r.acct && acctById(r.acct) ? acctById(r.acct).name : '' }))),
+  audPlan: (acct, month) => { const a = acctById(acct); if (!a) return 'null'; const src = ((K.prefs.acctSrc || {})[acct] || []).slice(); const by = {}; FILES.forEach(f => { if (f._hist || !f.driveParent || !f.parts.some(p => p.acct === acct && !p.ignored)) return; const o = by[f.driveParent] = by[f.driveParent] || { id: f.driveParent, title: String(f.path || '').split('/').filter(Boolean).pop() || 'Folder', path: f.path || '', n: 0, last: '' }; o.n++; f.parts.forEach(p => { if (p.acct === acct && p.month && p.month > o.last) o.last = p.month; }); });
+    const sug = Object.values(by).filter(x => !src.some(s => s.id === x.id)).sort((x, y) => (y.last || '').localeCompare(x.last || '') || y.n - x.n).slice(0, 6);
+    const ms = [...new Set(FILES.filter(f => !f._hist).flatMap(f => f.parts.filter(p => p.acct === acct && p.month && !p.ignored && ['ebay_txn', 'ebay_orders', 'mkt_orders', 'market_sales'].includes(p.kind)).map(p => p.month)))].sort().reverse(); return jx({ need: month ? audNeed(acct, month) : [], src, sug, months: ms }); },
+  // is everything that should run by itself really running? (asked from the helper and your own server)
+  autoRuns: async () => { const o = { helper: null, night: null, backups: null, access: '' }; try { if (WK.url && HK()) { const n = await helperCall('/news', {}); HELPER.state = n; o.helper = n ? { connected: !!n.connected, server: !!n.server, lastRun: n.lastRun || null, lastMail: n.lastMail || null, bk: n.bkSync ? { at: n.bkSync.at || '', error: n.bkSync.error || '', inServer: n.bkSync.inServer || 0 } : null } : { down: true }; } } catch (e) { o.helper = { down: true }; }
+    if (srvOwner()) { try { const N = (await srvFetch('/night')).night; SRV.night = N; o.night = N ? { at: N.at || '', ok: !!N.ok, why: N.why || '', files: N.files || 0, rows: (N.rows || []).length, mistakes: N.mistakes || 0 } : { none: true }; } catch (e) { o.night = { down: true, why: String(e.message || e) }; } try { const B = (await srvFetch('/backups')).backups || []; o.backups = { n: B.length, newest: B.length ? B[B.length - 1].date : '' }; } catch (e) { o.backups = { down: true }; } } return jx(o); },
+  autoFix: async what => { try { if (what === 'link') { const ok = await helperServerLink(true); return jx({ ok, why: ok ? '' : 'The helper did not take the server key.' }); } if (what === 'backup') { const r = await helperCall('/backup-sync', {}); return jx({ ok: !!(r && !r.error), why: r ? (r.error || `${r.added} added`) : 'The helper did not answer' }); } if (what === 'night') { const p = await helperCall('/night-pass', {}); if (!p || !p.ok) return jx({ ok: false, why: 'The helper could not give the Google pass' }); const r = await srvFetch('/night/run', { method: 'POST', body: '{}' }); return jx({ ok: true, why: r.message || 'Started' }); } if (what === 'helper') { const r = await helperCall('/run', {}); await helperSync(true); return jx({ ok: !!(r && r.ok), why: r && r.why || '' }); } } catch (e) { return jx({ ok: false, why: String(e.message || e) }); } return jx({ ok: false, why: 'Unknown' }); },
+});
+// a pasted link waits for a running check instead of being passed over silently
+{ const _il345 = window.AD_API.importLinks; window.AD_API.importLinks = async function (t) { if (!gwOk()) await gwSilent(); if (AUD.run) return jx({ out: [{ what: 'Links', err: 'An audit is running. Wait until it is finished, then press Read again.' }] }); if (DRV.busy) { await drvFree(true); DCH.full = 0; } return _il345.apply(this, arguments); }; }
 </script>
 </body></html>

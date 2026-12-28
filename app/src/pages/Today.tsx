@@ -1,13 +1,16 @@
-import { Card, Col, Row, Statistic, List, Button, Typography, Space, Progress, Empty } from 'antd';
-import { ArrowRightOutlined, WarningOutlined, CheckCircleOutlined, FileSearchOutlined, LockOutlined } from '@ant-design/icons';
+import { Card, Col, Row, Statistic, List, Button, Typography, Space, Progress, Empty, Segmented, Tooltip, Tag } from 'antd';
+import { PlayCircleOutlined, ArrowRightOutlined, WarningOutlined, CheckCircleOutlined, FileSearchOutlined, LockOutlined } from '@ant-design/icons';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useData } from '../engine/data';
+import { useAccounts } from '../engine/conn';
+import { BrandLabel } from '../ui/Brand';
 import { money, monthName } from '../engine/bridge';
 import { Page, StatusTag } from './common';
 import { HelpDot } from '../ui/guide';
 
 export default function Today() {
-  const { board } = useData(); const nav = useNavigate();
+  const { board, all, setAll } = useData(); const accs = useAccounts(); const nav = useNavigate();
   if (!board) return <Page title="Today" help="Today">{null}</Page>;
   const T = board.totals; const closedPct = T.cells ? Math.round((T.locked / T.cells) * 100) : 0;
   const bad = board.todo.filter(x => x.type === 'bad'); const cannot = board.todo.filter(x => x.type === 'cannot');
@@ -19,7 +22,7 @@ export default function Today() {
   if (board.missing.length) jobs.push({ key: 'miss', icon: <FileSearchOutlined style={{ color: '#56657a' }} />, title: `Ask for ${board.missing.length} missing file${board.missing.length > 1 ? 's' : ''}`, text: 'Copy one message for the VAs. Files put in Drive are read by themselves.', btn: 'Open the list', go: () => nav('/missing'), tone: 'grey' });
   if (board.ready.length) jobs.push({ key: 'lock', icon: <LockOutlined style={{ color: '#1d4f91' }} />, title: `Lock ${board.ready.length} clean month${board.ready.length > 1 ? 's' : ''}`, text: 'They have no mistakes. Locking stops their numbers changing silently.', btn: 'See them', go: () => nav('/close'), tone: 'blue' });
   const warn = board.todo.filter(x => x.type === 'warn');
-  if (warn.length) jobs.push({ key: 'warn', icon: <WarningOutlined style={{ color: '#b26a00' }} />, title: `Check ${warn.length} thing${warn.length > 1 ? 's' : ''}`, text: 'Not wrong for sure – look and decide. Small ones can be cleared by a limit (coming next).', btn: 'Open the list', go: () => nav('/todo?type=warn'), tone: 'warn' });
+  if (warn.length) jobs.push({ key: 'warn', icon: <WarningOutlined style={{ color: '#b26a00' }} />, title: `Check ${warn.length} thing${warn.length > 1 ? 's' : ''}`, text: 'Not wrong for sure – look and decide. Small amounts clear by themselves (limit on the Rules page).', btn: 'Open the list', go: () => nav('/todo?type=warn'), tone: 'warn' });
 
   const kpi = (title: string, value: string | number, color: string, to: string, hint: string) => (
     <Col xs={12} md={6}><Card hoverable onClick={() => nav(to)} style={{ height: '100%' }} styles={{ body: { padding: 20 } }}>
@@ -27,7 +30,8 @@ export default function Today() {
       <Typography.Text type="secondary" style={{ fontSize: 14 }}>{hint}</Typography.Text></Card></Col>);
 
   return (
-    <Page title="Today" help="Today" sub={<>Months {board.months.map(monthName).join(', ')} · {board.accounts.length} account{board.accounts.length === 1 ? '' : 's'} · numbers from the audit engine {board.version}</>}>
+    <Page title="Today" help="Today" sub={<>{board.months.length ? (board.months.length > 4 ? `${monthName(board.months.slice().sort()[0])} – ${monthName(board.months.slice().sort().pop()!)}` : board.months.map(monthName).join(', ')) : 'No months yet'} · {accs.length || board.accounts.length} account{(accs.length || board.accounts.length) === 1 ? '' : 's'}, {new Set(board.cells.map(x => x.acct)).size} with audits here · audit engine {board.version}</>}
+      extra={<Space wrap><Segmented value={all ? 'all' : 'new'} onChange={v => setAll(v === 'all')} options={[{ value: 'all', label: 'All months' }, { value: 'new', label: 'Last 3 months' }]} aria-label="Which months" /><Button type="primary" size="large" icon={<PlayCircleOutlined />} onClick={() => nav('/start')}>Start audit</Button></Space>}>
       <Row gutter={[16, 16]} data-tour="kpis">
         {kpi('Profit (months shown)', money(T.profit), T.profit < 0 ? '#b4271f' : '#1c7a44', '/board', 'Click for the board')}
         {kpi('Mistakes', bad.length, bad.length ? '#b4271f' : '#1c7a44', '/todo?type=bad', bad.length ? 'Fix first' : 'None')}
@@ -42,7 +46,7 @@ export default function Today() {
                 <List.Item.Meta avatar={<span style={{ fontSize: 22 }}>{j.icon}</span>} title={<span style={{ fontSize: 17 }}>{i + 1}. {j.title}</span>} description={<span style={{ fontSize: 15 }}>{j.text}</span>} />
               </List.Item>)} />
               : board.accounts.length ? <Empty image={<CheckCircleOutlined style={{ fontSize: 56, color: '#1c7a44' }} />} description="Nothing to do – everything is clean." />
-                : <Empty description={<span style={{ fontSize: 16 }}>No audits yet. Bring this month's files (drop them or paste a Drive link) – the audits appear here by themselves.</span>}><Button type="primary" onClick={() => nav('/import')}>Bring the files</Button></Empty>}
+                : <Empty description={<span style={{ fontSize: 16 }}>No audits yet. Bring this month's files (drop them or paste a Drive link) – the audits appear here by themselves.</span>}><Button type="primary" onClick={() => nav('/start')}>Start audit</Button></Empty>}
           </Card>
         </Col>
         <Col xs={24} lg={8}>
@@ -61,6 +65,22 @@ export default function Today() {
           </Card>
         </Col>
       </Row>
+      <AccountsCard />
     </Page>
   );
+}
+
+// every account, with its months as coloured chips; an account without files says so and has the button that starts it
+const TONE: Record<string, [string, string]> = { green: ['#e3f5ea', '#1c7a44'], amber: ['#fdf1dc', '#8a5200'], red: ['#fde8e6', '#b4271f'], lock: ['#edf1f6', '#56657a'] };
+export function MonthChips({ acct, max = 6 }: { acct: string; max?: number }) {
+  const { board } = useData(); const nav = useNavigate(); const L = (board?.cells ?? []).filter(x => x.acct === acct).sort((a, b) => b.month.localeCompare(a.month)); if (!L.length) return null;
+  return <Space size={4} wrap>{L.slice(0, max).map(x => <Tooltip key={x.month} title={`${money(x.profit)}${x.bad ? ` · ${x.bad} mistakes` : ''}${x.warn ? ` · ${x.warn} to check` : ''}${x.noCost ? ` · ${x.noCost} orders without cost` : ''}${x.locked ? ' · locked' : ''}`}><button onClick={() => nav(`/audit/${encodeURIComponent(acct)}/${x.month}`)} aria-label={`Open ${monthName(x.month)}`} style={{ all: 'unset', cursor: 'pointer', background: TONE[x.status][0], color: TONE[x.status][1], borderRadius: 6, padding: '3px 9px', fontWeight: 650, fontSize: 14 }}>{monthName(x.month)}</button></Tooltip>)}{L.length > max && <Typography.Text type="secondary">+{L.length - max}</Typography.Text>}</Space>;
+}
+function AccountsCard() {
+  const accs = useAccounts(); const { board, all } = useData(); const nav = useNavigate(); const [show, setShow] = useState<'with' | 'none'>('with');
+  const has = new Set((board?.cells ?? []).map(x => x.acct)); const L = accs.filter(a => (show === 'with') === has.has(a.id)); const last = (id: string) => (board?.cells ?? []).filter(x => x.acct === id).map(x => x.month).sort().pop() ?? '';
+  return <Card data-tour="accounts" style={{ marginTop: 16 }} title={`Accounts (${accs.length})`} extra={<Segmented value={show} onChange={v => setShow(v as 'with' | 'none')} options={[{ value: 'with', label: `With audits (${accs.filter(a => has.has(a.id)).length})` }, { value: 'none', label: `${all ? 'No files yet' : 'Nothing in these months'} (${accs.filter(a => !has.has(a.id)).length})` }]} />}>
+    <List dataSource={L.sort((a, b) => last(b.id).localeCompare(last(a.id)) || a.name.localeCompare(b.name))} pagination={L.length > 20 ? { pageSize: 20 } : false} locale={{ emptyText: show === 'with' ? 'No audits in these months.' : 'Every account has audits.' }}
+      renderItem={a => <List.Item actions={[<Button key="s" icon={<PlayCircleOutlined />} onClick={() => nav(`/start?acct=${encodeURIComponent(a.id)}`)}>Start audit</Button>]}><div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', minWidth: 0 }}><span style={{ width: 220 }}><b style={{ fontSize: 16 }}><BrandLabel text={a.platform}>{a.name}</BrandLabel></b><div style={{ color: '#5b6877', fontSize: 14 }}>{a.va ? `VA ${a.va}` : 'no VA'}</div></span>{show === 'with' ? <MonthChips acct={a.id} /> : <Tag>{a.months ? `${a.months} older month${a.months === 1 ? '' : 's'} – choose “All months”` : 'No files yet'}</Tag>}</div></List.Item>} />
+  </Card>;
 }

@@ -1,7 +1,8 @@
 // New screens (next/): open them on the golden data and check they show exactly the classic tool's numbers, with no errors.
 const { chromium } = require('playwright'); const fs = require('fs'); const path = require('path'); const http = require('http');
 // logos of marketplaces come from Google's favicon service; offline in the test, a tiny picture stands in for them
-const FAV = r => /google\.com\/s2\/favicons|gstatic\.com/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') }) : r.abort();
+// Google's sign-in script is loaded early by the tool (v3.45); an empty one stands in for it
+const FAV = r => /accounts\.google\.com\/gsi/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'text/javascript', body: '' }) : /google\.com\/s2\/favicons|gstatic\.com/.test(r.request().url()) ? r.fulfill({ status: 200, contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') }) : r.abort();
 const root = path.join(__dirname, '..'), dir = path.join(__dirname, 'golden/data');
 const T = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.png': 'image/png', '.json': 'application/json' };
 const srv = http.createServer((q, r) => { let u = decodeURIComponent(q.url.split('?')[0]); if (u === '/') u = '/index.html'; if (u.endsWith('/')) u += 'index.html'; try { const b = fs.readFileSync(path.join(root, u)); r.setHeader('content-type', T[path.extname(u)] || 'application/octet-stream'); r.end(b); } catch (e) { r.statusCode = 404; r.end(); } });
@@ -12,7 +13,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     const p = await (await b.newContext({ viewport: { width: 1440, height: 1000 } })).newPage(); const errs = []; p.on('pageerror', e => errs.push(String(e))); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
     await p.route(/^https:\/\//, FAV); await p.goto(base + '/'); await p.waitForTimeout(1000);
     const files = fs.readdirSync(dir).map(f => [f, fs.readFileSync(path.join(dir, f)).toString('base64')]);
-    const classic = await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); return JSON.parse(AD_API.board(false)); }, files);
+    const classic = await p.evaluate(async F => { for (const [n, d] of F) { const u = Uint8Array.from(atob(d), c => c.charCodeAt(0)); await intake(new File([u], n), {}); } await new Promise(r => setTimeout(r, 1500)); return JSON.parse(AD_API.board(true)); }, files);
     await p.goto(base + '/next/index.html#/'); await p.waitForSelector('[data-tour=kpis]', { timeout: 90000 }).catch(async () => { console.log('note: slow start, reloading once'); await p.reload(); await p.waitForSelector('[data-tour=kpis]', { timeout: 120000 }); });
     const kp = await p.locator('[data-tour=kpis]').innerText(); const want = (classic.totals.profit < 0 ? '-' : '') + '£' + (Math.abs(classic.totals.profit) / 100).toFixed(2);
     if (!kp.includes(want)) fail(`Today profit ${want} not shown: ${kp.slice(0, 200)}`);
@@ -25,19 +26,19 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     await p.goto(base + '/next/index.html#/todo?type=bad'); await p.waitForSelector('[data-tour=table] tbody tr.ant-table-row'); const nb = await p.locator('[data-tour=table] tbody tr.ant-table-row').count(); if (nb !== classic.todo.filter(x => x.type === 'bad').length) fail('type filter from the address does not work');
     // rules page shows and saves (materiality off → the cleared items come back to To do)
     await p.goto(base + '/next/index.html#/rules'); await p.waitForSelector('text=Small amounts clear by themselves');
-    const before = JSON.parse(await p.evaluate(() => document.querySelector('iframe').contentWindow.AD_API.board(false)));
+    const before = JSON.parse(await p.evaluate(() => document.querySelector('iframe').contentWindow.AD_API.board(true)));
     if (!before.mat || before.mat.line !== 200) fail('default small-amount limit is not £2');
-    const off = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; A.setPrefs(JSON.stringify({ mat: { on: false, line: 200, monthPct: 0.5 } })); const b = JSON.parse(A.board(false)); A.setPrefs(JSON.stringify({ mat: { on: true, line: 200, monthPct: 0.5 } })); return b; });
+    const off = await p.evaluate(() => { const A = document.querySelector('iframe').contentWindow.AD_API; A.setPrefs(JSON.stringify({ mat: { on: false, line: 200, monthPct: 0.5 } })); const b = JSON.parse(A.board(true)); A.setPrefs(JSON.stringify({ mat: { on: true, line: 200, monthPct: 0.5 } })); return b; });
     if (off.todo.length !== before.todo.length + (before.cleared || []).length) fail(`rule off should bring back ${before.cleared.length} items`);
     if (before.todo.some(x => x.type === 'bad' && (before.cleared || []).some(c => c.text === x.text))) fail('a mistake was cleared by the rule');
     // close months: pre-lock checks say why a month with a mistake cannot be locked
     const pl = await p.evaluate(c => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.preLock(c.acct, c.month)), c0);
     if (!Array.isArray(pl) || pl.length < 4) fail('pre-lock checks missing'); if (c0.bad && pl.find(x => /mistakes/.test(x.t)).ok) fail('pre-lock let a month with mistakes pass');
     // ages, case files and the close checklist
-    const cs = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const B = JSON.parse(A.board(false)); const t = B.todo[0];
+    const cs = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const B = JSON.parse(A.board(true)); const t = B.todo[0];
       const x = JSON.parse(A.saveCase(JSON.stringify({ key: t.key, acct: t.acct, month: t.month, title: t.text, note: 'Checked with the VA' })));
-      const B2 = JSON.parse(A.board(false)); const CL = JSON.parse(A.checklist(c.acct, c.month));
-      A.saveCase(JSON.stringify({ id: x.id, decision: 'Asked the VA', status: 'closed' })); const B3 = JSON.parse(A.board(false));
+      const B2 = JSON.parse(A.board(true)); const CL = JSON.parse(A.checklist(c.acct, c.month));
+      A.saveCase(JSON.stringify({ id: x.id, decision: 'Asked the VA', status: 'closed' })); const B3 = JSON.parse(A.board(true));
       return { age: t.age, since: t.since, caseOn: B2.todo[0].caseId === x.id, notes: x.notes.length, steps: CL.steps.length, pct: CL.pct, closed: B3.cases.find(y => y.id === x.id).status }; }, c0);
     if (cs.age !== 0 || !cs.since) fail('age of a new item should be 0 with a first-seen date'); if (!cs.caseOn || cs.notes !== 1) fail('case not linked to its To do line');
     if (cs.steps !== 7 || cs.pct <= 0 || cs.pct >= 100) fail('close checklist wrong: ' + JSON.stringify(cs)); if (cs.closed !== 'closed') fail('case did not close');
@@ -46,7 +47,7 @@ srv.listen(0, async () => { const port = srv.address().port, base = `http://127.
     await p.goto(base + '/next/index.html#/bank'); await p.waitForSelector('text=Payouts found in the bank', { timeout: 30000 });
     const bk = await p.evaluate(() => JSON.parse(document.querySelector('iframe').contentWindow.AD_API.bank(false))); if (!Array.isArray(bk) || !bk.length) fail('bank match has no rows');
     // accounts: set a VA (one VA, many shops) and see it everywhere
-    const ac = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const r = JSON.parse(A.setAccount(c.acct, JSON.stringify({ va: 'Test VA' }))); const L = JSON.parse(A.accounts()); const B = JSON.parse(A.board(false)); A.setAccount(c.acct, JSON.stringify({ va: '' }));
+    const ac = await p.evaluate(c => { const A = document.querySelector('iframe').contentWindow.AD_API; const r = JSON.parse(A.setAccount(c.acct, JSON.stringify({ va: 'Test VA' }))); const L = JSON.parse(A.accounts()); const B = JSON.parse(A.board(true)); A.setAccount(c.acct, JSON.stringify({ va: '' }));
       return { ok: r.ok, va: L.accounts.find(a => a.id === c.acct).va, inBoard: B.accounts.find(a => a.id === c.acct).va }; }, c0);
     if (!ac.ok || ac.va !== 'Test VA' || ac.inBoard !== 'Test VA') fail('setting the VA did not reach the lists: ' + JSON.stringify(ac));
     await p.goto(base + '/next/index.html#/accounts'); await p.waitForSelector('.ant-table-row', { timeout: 30000 });

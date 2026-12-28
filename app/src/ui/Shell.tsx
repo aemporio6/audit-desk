@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, Tag, type TourProps, type MenuProps } from 'antd';
-import { HeartOutlined, PauseCircleOutlined, HistoryOutlined, InboxOutlined, OrderedListOutlined, ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { GoogleOutlined, HeartOutlined, PauseCircleOutlined, HistoryOutlined, InboxOutlined, OrderedListOutlined, ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { GlobalSearch } from './GlobalSearch';
 import { APP_LOGO, MAIN_HOST } from './Brand';
 import { classicUrl } from '../engine/bridge';
+import { ConnBar, ConnChip } from './ConnBar';
 
 const { Header, Sider, Content } = Layout;
 const ZOOMS = [0.85, 0.9, 1, 1.1, 1.2, 1.3, 1.45];
@@ -30,6 +31,8 @@ const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
   '/missing': [{ sel: '[data-tour="copyall"]', title: 'Ask for the files', text: 'Copies one WhatsApp message for all missing files. Files put in Drive are read by themselves.' }],
   '/close': [{ sel: '[data-tour="ready"]', title: 'Ready to lock', text: 'These months have no mistakes. Press Lock: the tool checks first and shows what passed.' }],
   '/import': [{ sel: '[data-tour="drop"]', title: 'Bring anything', text: 'Drop files, a whole folder or a zip – Excel, CSV, PDF, Word, pictures, e-mails. Or paste Drive links on the right.' }, { sel: '[data-tour="filters"]', title: 'What was read', text: 'Every file and tab with what it was read as. Change account or month, switch Use off, or press OK on guesses.' }],
+  '/start': [{ sel: '[data-tour="who"]', title: 'Whose month?', text: 'Pick the account and month to see what is already in and what is missing. Or leave it empty: the files say it themselves.' }, { sel: '[data-tour="where"]', title: 'Which folder?', text: 'Choose it in Google Drive, or take one from the list under it. Then press Start audit.' }, { sel: '[data-tour="past"]', title: 'Audits you ran', text: 'Open an old result, or run the same folder again with one click.' }],
+  '/drive': [{ sel: '[data-tour="places"]', title: 'Your folders', text: 'Every drive and folder you opened stays here. The switch decides if it is read by itself. Start audit runs it at once.' }, { sel: '[data-tour="browser"]', title: 'All of Google Drive', text: 'Open folders by clicking their name, tick what you want, or search all drives. You can also paste a link in the search box.' }],
   '/group': [{ sel: '.ant-select', title: 'Month', text: 'Pick the month. Every company and account of that month shows with totals.' }, { sel: '.ant-collapse', title: 'Checks across all accounts', text: 'Mistakes that only show when all shops are seen together. Open a group to see where.' }],
   '/accounts': [{ sel: '[data-tour="filters"]', title: 'Accounts', text: 'Filter “VA: (no VA)” to see shops without a VA. Pick the VA right in the table, or tick several rows and press Set VA.' }],
   '/bank': [{ sel: '[data-tour="filters"]', title: 'Find a month', text: 'Filter by match state, account or VA. Open a row (+) to see each payout and the bank line it matched.' }],
@@ -41,7 +44,7 @@ const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
 // the next job, always visible at the bottom (the tool never leaves you on a page without a next step)
 function nextJob(b: NonNullable<ReturnType<typeof useData>['board']>): { step: number; t: string; to: string; btn: string } | null {
   const bad = b.todo.filter(x => x.type === 'bad').length, cannot = b.todo.filter(x => x.type === 'cannot').length, warn = b.todo.filter(x => x.type === 'warn').length;
-  if (!b.accounts.length) return { step: 1, t: 'Bring this month\'s files', to: '/import', btn: 'Import' };
+  if (!b.accounts.length) return { step: 1, t: 'Bring this month\'s files', to: '/start', btn: 'Start audit' };
   if (cannot) return { step: 1, t: `${cannot} month${cannot > 1 ? 's' : ''} cannot be audited – a main report is missing`, to: '/todo?type=cannot', btn: 'See which' };
   if (bad) return { step: 3, t: `Fix ${bad} mistake${bad > 1 ? 's' : ''}`, to: b.todo.some(x => x.type === 'bad' && /no cost/i.test(x.text)) ? '/fixes' : '/todo?type=bad', btn: 'Fix now' };
   if (b.missing.length) return { step: 1, t: `Ask for ${b.missing.length} missing file${b.missing.length > 1 ? 's' : ''}`, to: '/missing', btn: 'Ask the VAs' };
@@ -64,8 +67,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const g = (label: string, children: NonNullable<MenuProps['items']>) => ({ type: 'group' as const, label: <span style={{ fontSize: 12, letterSpacing: '.06em', textTransform: 'uppercase', fontWeight: 700 }}>{label}</span>, children });
   const items: MenuProps['items'] = [
     { key: '/', icon: <HomeOutlined />, label: 'Today' },
+    { key: '/start', icon: <PlayCircleOutlined />, label: <b>Start audit</b> },
     g('1 · Bring files', [
-      { key: '/import', icon: <CloudUploadOutlined />, label: 'Import' },
+      { key: '/drive', icon: <GoogleOutlined />, label: 'Google Drive' },
+      { key: '/import', icon: <CloudUploadOutlined />, label: 'From this device' },
+      { key: '/accounts', icon: <ShopOutlined />, label: 'Accounts' },
       { key: '/missing', icon: <FileSearchOutlined />, label: <span>Files missing {missN ? <Badge count={missN} style={{ background: '#56657a', marginLeft: 6 }} /> : null}</span> },
     ]),
     g('2 · Check', [
@@ -91,7 +97,6 @@ export function Shell({ children }: { children: ReactNode }) {
       { key: '/stock', icon: <InboxOutlined />, label: 'Stock' },
     ]),
     g('Setup', [
-      { key: '/accounts', icon: <ShopOutlined />, label: 'Accounts' },
       { key: '/lists', icon: <OrderedListOutlined />, label: 'Lists & fields' },
       { key: '/rules', icon: <ControlOutlined />, label: 'Rules' },
       { key: '/settings', icon: <SettingOutlined />, label: 'Settings' },
@@ -102,7 +107,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
   const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
 
-  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/fixes': 'Fix it for me', '/settings': 'Settings', '/partners': 'Partners', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines', '/held': 'Held money', '/health': 'Account health', '/stock': 'Stock', '/history': 'History', '/lists': 'Lists & fields' };
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/fixes': 'Fix it for me', '/settings': 'Settings', '/partners': 'Partners', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines', '/held': 'Held money', '/health': 'Account health', '/stock': 'Stock', '/history': 'History', '/lists': 'Lists & fields', '/drive': 'Google Drive', '/start': 'Start audit' };
   const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
   if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
 
@@ -122,10 +127,11 @@ export function Shell({ children }: { children: ReactNode }) {
             <Tooltip title="Back (Alt+←)"><Button aria-label="Back" icon={<ArrowLeftOutlined />} onClick={() => nav(-1)} /></Tooltip>
             <Tooltip title="Forward (Alt+→)"><Button aria-label="Forward" icon={<ArrowRightOutlined />} onClick={() => nav(1)} /></Tooltip>
           </Space.Compact>
-          {!phone && <Breadcrumb items={crumbs} style={{ marginInlineStart: 12, fontSize: 15 }} />}
-          {!phone && <div style={{ marginInlineStart: 12 }}><GlobalSearch screens={names} width="min(340px, 30vw)" /></div>}
+          {!phone && <Breadcrumb items={crumbs} className="top-crumb" style={{ marginInlineStart: 12, fontSize: 15 }} />}
+          {!phone && <div style={{ marginInlineStart: 12 }}><GlobalSearch screens={names} width="min(300px, 22vw)" /></div>}
           {stale && board && <Tooltip title="These are the numbers from your last visit. Fresh numbers replace them in a few seconds."><Tag color="processing" style={{ marginInlineStart: 8 }}>Updating… (numbers of {board.at.slice(11, 16)})</Tag></Tooltip>}
           <div style={{ flex: 1 }} />
+          <ConnChip phone={phone} />
           {phone ? <Dropdown trigger={['click']} menu={{ items: [
               { key: 'zin', icon: <ZoomInOutlined />, label: 'Bigger', disabled: zi === ZOOMS.length - 1 },
               { key: 'zout', icon: <ZoomOutOutlined />, label: 'Smaller', disabled: zi === 0 },
@@ -147,7 +153,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {phone && <div style={{ marginBottom: 12 }}><GlobalSearch screens={names} width="100%" /></div>}
           {t && t.bad > 0 && sel !== '/todo' && <div role="status" style={{ marginBottom: 16 }} />}
           {/github\.io$/.test(window.location.hostname) && <Alert type="info" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="This is the BACKUP copy of Audit Desk" description="The main app is audit.moreorderz.com. Use this copy only if the main app has a problem. Both use the same Google Drive data, so work in one copy at a time." action={<Button type="primary" href="https://audit.moreorderz.com/next/">Open the main app</Button>} />}
-          {(() => { try { const w =(document.querySelector('iframe[title="Audit engine"]') as HTMLIFrameElement | null)?.contentWindow as unknown as { AD_API?: { readOnly?: () => boolean } } | null; return !!w?.AD_API?.readOnly?.(); } catch { return false; } })() && <Alert type="warning" showIcon style={{ marginBottom: 16, fontSize: 15 }} message="Audit Desk is already open in another tab" description="This tab only shows the numbers and saves nothing, so an old copy can never overwrite your work. Work in the other tab, or close it and press Reload here." action={<Button onClick={() => window.location.reload()}>Reload</Button>} />}
+          <ConnBar />
           {children}
           <div style={{ height: 70 }} />
         </Content>

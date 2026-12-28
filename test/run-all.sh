@@ -18,6 +18,7 @@ step "two tabs: only one saves" node test/tabs.test.js
 step "every new screen fits a phone (412 px)" node test/phone.test.js
 step "new screens build (TypeScript check)" bash -c "cd app && npx tsc -b && npx vite build --logLevel error"
 step "new screens show the engine's numbers" node test/next.test.js
+step "Google Drive in the tool and Start audit (pretend Google)" node test/drive.test.js
 step "importer takes anything (zip, Word, picture, unknown) = same audit" node test/import.test.js
 step "golden test (fake data)" node test/golden.test.js
 step "VA cost higher than AliExpress is caught" node test/golden.test.js test/golden-va

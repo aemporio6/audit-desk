@@ -42,7 +42,7 @@ export default function Import() {
     busy.current = false; load(); reload(); };
   const add = (file: File) => { const key = file.name + ':' + file.size + ':' + Math.random().toString(36).slice(2); const path = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || '').split('/').slice(0, -1).join('/');
     pending.current.push({ f: file, path, key }); setQueue(q => [...q, { key, name: (path ? path + '/' : '') + file.name, state: 'wait' }]); setTab('this'); setTimeout(run, 0); return false; };
-  const doLinks = async () => { setLinkBusy(true); try { const r = await importLinks(links); if (r.needSignIn) setLinkOut([{ what: 'Google Drive', err: 'Sign in with Google first: open the classic screens once and press “Sign in with Google”, then come back and press Read again.' }]); else { setLinkOut(r.out); if (r.out.some(x => !x.err)) setLinks(''); load(); reload(); } } catch (e) { message.error(String((e as Error).message)); } finally { setLinkBusy(false); } };
+  const doLinks = async () => { setLinkBusy(true); try { const r = await importLinks(links); if (r.needSignIn) setLinkOut([{ what: 'Google Drive', err: 'Google is not connected. Press “Connect Google” at the top of the page, then Read the links again.' }]); else { setLinkOut(r.out); if (r.out.some(x => !x.err)) setLinks(''); load(); reload(); } } catch (e) { message.error(String((e as Error).message)); } finally { setLinkBusy(false); } };
 
   const names = Object.fromEntries((D?.accounts ?? []).map(a => [a.id, a.name])); const kinds = Object.fromEntries((D?.kinds ?? []).map(k => [k.k, k.l]));
   const thisIds = new Set(queue.flatMap(q => q.res?.added ?? []));
@@ -68,9 +68,11 @@ export default function Import() {
             <Typography.Text type="secondary">The same file twice is noticed and not counted twice.</Typography.Text>
           </Space>
         </Card></Col>
-        <Col xs={24} lg={10}><Card title={<span><LinkOutlined /> Google Drive or Google Sheets links</span>} styles={{ body: { padding: 16 } }}>
+        <Col xs={24} lg={10}><Card title={<span><LinkOutlined /> From Google Drive</span>} styles={{ body: { padding: 16 } }}>
+          <Button type="primary" block size="large" icon={<FolderOpenOutlined />} style={{ marginBottom: 12 }} onClick={() => nav('/start')}>Choose a folder in Google Drive</Button>
+          <Typography.Paragraph type="secondary" style={{ margin: '0 0 6px' }}>…or paste links:</Typography.Paragraph>
           <Input.TextArea value={links} onChange={e => setLinks(e.target.value)} rows={3} placeholder="Paste links to files or folders – one per line, as many as you like" aria-label="Drive links" />
-          <Button type="primary" style={{ marginTop: 10 }} loading={linkBusy} disabled={!links.trim()} onClick={doLinks}>Read the links</Button>
+          <Button style={{ marginTop: 10 }} loading={linkBusy} disabled={!links.trim()} onClick={doLinks}>Read the links</Button>
           {linkOut && <List size="small" style={{ marginTop: 10 }} dataSource={linkOut} renderItem={x => <List.Item>{x.err ? ICON.bad : ICON.ok} <b style={{ margin: '0 6px' }}>{x.what}</b> {x.err || x.msg}</List.Item>} />}
         </Card></Col>
       </Row>

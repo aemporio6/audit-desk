@@ -7,6 +7,7 @@ import { addAccount, addListItem, getAccounts, setAccount, money, monthName, typ
 import { Page } from './common';
 import { SmartSelect } from '../ui/SmartSelect';
 import { BrandLabel } from '../ui/Brand';
+import { MonthChips } from './Today';
 import { FilterBar, match, optionsOf, useFilters } from '../ui/Filters';
 
 type ListName = 'Team' | 'VA' | 'Company' | 'Platform' | 'Type' | 'VAT';
@@ -23,7 +24,7 @@ function PickOrAdd({ value, options, placeholder, list, onPick, onAdded, width =
 // Accounts (shops): add new ones, and change VA, team, company, platform, type and VAT right in the table – for one row or many at once.
 // One VA can look after many shops (owner's rule).
 export default function Accounts() {
-  const { board, reload } = useData(); const nav = useNavigate(); const f = useFilters(['platform', 'va', 'team', 'type']);
+  const { board, reload } = useData(); const nav = useNavigate(); const f = useFilters(['platform', 'va', 'team', 'type', 'files']);
   const [D, setD] = useState<AccountsData | null>(null); const [sel, setSel] = useState<string[]>([]);
   const [bulk, setBulk] = useState(false); const [bf, setBf] = useState<Field>('va'); const [bv, setBv] = useState('');
   const [adding, setAdding] = useState(false); const [form] = Form.useForm();
@@ -31,7 +32,7 @@ export default function Accounts() {
   useEffect(() => { load(); }, [board?.at]);
   const rows = D?.accounts ?? [];
   const L = { va: D?.lists.va ?? [], team: D?.lists.Team ?? [], company: D?.lists.Company ?? [], platform: D?.lists.platform ?? ['eBay', 'OnBuy'], type: D?.lists.type ?? [], vat: D?.lists.vat ?? [] } as Record<Field, string[]>;
-  const get = { platform: (a: AccountFull) => a.platform || '(none)', va: (a: AccountFull) => a.va || '(no VA)', team: (a: AccountFull) => a.team || '(no team)', type: (a: AccountFull) => a.type || '(none)' };
+  const get = { platform: (a: AccountFull) => a.platform || '(none)', va: (a: AccountFull) => a.va || '(no VA)', team: (a: AccountFull) => a.team || '(no team)', type: (a: AccountFull) => a.type || '(none)', files: (a: AccountFull) => a.months ? 'yes' : 'no' };
   const shown = match(rows, f.state, get, a => [a.name, a.seller, a.va, a.team, a.company, a.platform].join(' '));
   const change = async (a: AccountFull, k: keyof AccountFull, v: string) => { if ((a[k] || '') === v) return; const r = await setAccount(a.id, { [k]: v });
     if (r.ok) { message.success(`${a.name}: ${FIELD_LABEL[k as Field] ?? k} saved.`); load(); reload(); } else message.error((r.why || []).join(' ')); };
@@ -44,7 +45,7 @@ export default function Accounts() {
     ? <PickOrAdd value={a[k]} options={L[k]} placeholder={FIELD_LABEL[k]} list={FIELD_LIST[k]} onPick={v => change(a, k, v)} onAdded={load} />
     : <Select value={a[k] || undefined} placeholder={FIELD_LABEL[k]} style={{ width: '100%' }} options={L[k].map(t => ({ value: t, label: t }))} onChange={v => change(a, k, v)} />;
   return (
-    <Page title="Accounts" help="Accounts" sub={`${rows.length} accounts (shops). One VA can look after many shops.${noVa ? ` ${noVa} ${noVa === 1 ? 'has' : 'have'} no VA yet.` : ''}`}
+    <Page title="Accounts" help="Accounts" sub={`${rows.length} accounts (shops). One VA can look after many shops.${noVa ? ` ${noVa} ${noVa === 1 ? 'has' : 'have'} no VA yet.` : ''} ${rows.filter(a => a.months).length} have audits, ${rows.filter(a => !a.months).length} have no files yet.`}
       extra={<Space wrap>
         <Button icon={<EditOutlined />} disabled={!sel.length} onClick={() => { setBf('va'); setBv(''); setBulk(true); }}>Change {sel.length || ''} selected</Button>
         <Button type="primary" icon={<PlusOutlined />} onClick={() => { form.resetFields(); form.setFieldsValue({ platform: 'eBay', type: 'Dropship', vat: 'Not VAT registered' }); setAdding(true); }}>Add account</Button>
@@ -55,18 +56,19 @@ export default function Accounts() {
           { key: 'platform', label: 'Platform', options: optionsOf(rows, get.platform) },
           { key: 'team', label: 'Team', options: optionsOf(rows, get.team) },
           { key: 'type', label: 'Type', options: optionsOf(rows, get.type) },
+          { key: 'files', label: 'Files', options: optionsOf(rows, get.files, v => v === 'yes' ? 'With audits' : 'No files yet') },
         ]} />
-        <Table rowKey="id" dataSource={shown} loading={!D} pagination={{ pageSize: 50, showSizeChanger: true }} scroll={{ x: 1700 }} sticky
+        <Table rowKey="id" dataSource={shown} loading={!D} pagination={{ pageSize: 50, showSizeChanger: true }} scroll={{ x: 1920 }} sticky
           rowSelection={{ selectedRowKeys: sel, onChange: k => setSel(k as string[]) }}
           columns={[
             { title: 'Account', key: 'n', fixed: 'left', width: 220, sorter: (a, b) => a.name.localeCompare(b.name), render: (_, a) => <><Typography.Text strong><BrandLabel text={a.platform}>{a.name}</BrandLabel></Typography.Text><br /><Typography.Text type="secondary">{a.seller || 'no seller ID yet'}</Typography.Text></> },
+            { title: 'Months audited', key: 'mm', width: 330, sorter: (a, b) => a.months - b.months, render: (_, a) => a.months ? <MonthChips acct={a.id} max={4} /> : <Space><Tag>No files yet</Tag><Button size="small" onClick={() => nav(`/start?acct=${encodeURIComponent(a.id)}`)}>Start audit</Button></Space> },
             { title: 'VA', key: 'va', width: 220, sorter: (a, b) => (a.va || 'zz').localeCompare(b.va || 'zz'), render: (_, a) => cell(a, 'va') },
             { title: 'Team', key: 'team', width: 190, sorter: (a, b) => (a.team || 'zz').localeCompare(b.team || 'zz'), render: (_, a) => cell(a, 'team') },
             { title: 'Company / client', key: 'company', width: 220, render: (_, a) => cell(a, 'company') },
             { title: 'Platform', key: 'platform', width: 160, render: (_, a) => cell(a, 'platform') },
             { title: 'Type', key: 'type', width: 160, render: (_, a) => cell(a, 'type') },
             { title: 'VAT', key: 'vat', width: 210, render: (_, a) => cell(a, 'vat') },
-            { title: 'Months audited', dataIndex: 'months', width: 110, align: 'right', sorter: (a, b) => a.months - b.months },
             { title: 'Last month', key: 'last', width: 200, sorter: (a, b) => a.last.localeCompare(b.last), render: (_, a) => a.last ? <Button type="link" style={{ padding: 0 }} onClick={() => nav(`/audit/${encodeURIComponent(a.id)}/${a.last}`)}>{monthName(a.last)} · {money(a.profit)}</Button> : <Tag>no files</Tag> },
           ]} />
       </Card>

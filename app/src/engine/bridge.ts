@@ -41,27 +41,27 @@ interface Api { ready: () => boolean; stamp?: () => number; version: () => strin
 declare const __BUILD__: string;
 type W = Window & { AD_API?: Api };
 let frame: HTMLIFrameElement | null = null;
-let readyP: Promise<Api> | null = null;
+let waitP: Promise<Api> | null = null;
 
+// the engine of this moment: when the frame reloads itself (another tab let go of the saving right), the new one is used – never the old, dead one
+const live = (): Api | null => { try { const w = frame?.contentWindow as W | null; return w && w.AD_API && w.AD_API.ready() ? w.AD_API : null; } catch { return null; } };
 export function engine(): Promise<Api> {
-  if (readyP) return readyP;
-  readyP = new Promise((resolve, reject) => {
-    frame = document.createElement('iframe');
-    frame.title = 'Audit engine';
-    frame.setAttribute('aria-hidden', 'true');
-    frame.tabIndex = -1;
-    frame.style.cssText = 'position:fixed;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden';
-    frame.src = '../index.html?engine=1&b=' + __BUILD__ + '#v=home'; // b= makes the browser fetch the engine that belongs to this build
+  const a = live(); if (a) return Promise.resolve(a); if (waitP) return waitP;
+  waitP = new Promise<Api>((resolve, reject) => {
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.title = 'Audit engine';
+      frame.setAttribute('aria-hidden', 'true');
+      frame.tabIndex = -1;
+      frame.style.cssText = 'position:fixed;width:1200px;height:800px;left:-99999px;top:0;border:0;visibility:hidden';
+      frame.src = '../index.html?engine=1&b=' + __BUILD__ + '#v=home'; // b= makes the browser fetch the engine that belongs to this build
+      document.body.appendChild(frame);
+    }
     let tries = 0;
-    const check = () => {
-      try { const w = frame!.contentWindow as W; if (w && w.AD_API && w.AD_API.ready()) return resolve(w.AD_API); } catch { /* still loading */ }
-      if (++tries > 900) { readyP = null; return reject(new Error('The audit engine did not start in 90 seconds. Open the classic screens once, then press Refresh.')); }
-      setTimeout(check, 100);
-    };
-    frame.onload = () => setTimeout(check, 50);
-    document.body.appendChild(frame);
-  });
-  return readyP;
+    const check = () => { const x = live(); if (x) return resolve(x); if (++tries > 900) return reject(new Error('The audit engine did not start in 90 seconds. Press Try again.')); setTimeout(check, 100); };
+    setTimeout(check, 50);
+  }).finally(() => { waitP = null; });
+  return waitP;
 }
 
 const parse = <T,>(s: string): T => JSON.parse(s) as T;
@@ -113,3 +113,21 @@ export interface StockData { rows: { sku: string; inQty: number; soldQty: number
 export interface HistRow { k: string; acct: string; acctName: string; va: string; month: string; gross: Pence; net: Pence; cogs: Pence; profit: Pence; share: Pence; left: Pence; lockedAt: string; files: number; folder: string }
 export interface ListsData { lists: Record<string, string[]>; used: Record<string, Record<string, number>>; fields: { i: number; name: string; type: string; on: string; options: string[] }[] }
 export interface Res { ok: boolean; why?: string[] }
+
+// v3.45 — Google Drive, the connection and "Start audit"
+export interface Conn { version: string; web: boolean; viewAs: string; google: { on: boolean; email: string; until: number; keep: boolean; canKeep: boolean; mine: string }; ro: boolean; roWhy: string; drive: { busy: boolean; msg: string; n: number; total: number; err: string; last: string; lastNew: string; folders: number; bad: number; files: number; ok: boolean | null }; server: { at: string; version: number; up: boolean | null } }
+export interface Ans { ok: boolean; why?: string | string[]; code?: string; keep?: boolean; email?: string; id?: string }
+export const whyOf = (r: { why?: string | string[] }) => Array.isArray(r.why) ? r.why.join(' ') : r.why || '';
+export interface DItem { id: string; title: string; folder: boolean }
+export interface DRow extends DItem { mime: string; modified: string; size: number; owner: string; ownerMail: string; url: string; shortcut: boolean; drive: string; parent: string; state: '' | 'new' | 'read' | 'changed' | 'private' | 'skip'; use: string }
+export interface DList { ok: boolean; why?: string; code?: string; rows?: DRow[]; next?: string; part?: boolean }
+export interface Crumb { id: string; title: string }
+export interface Place { id: string; title: string; kind: 'folder' | 'drive' | 'file'; path: Crumb[]; pin: boolean; last: string; n: number; root: { on: boolean; lastRead: string; count: number; bad: boolean; lastNew: string; newTotal: number } | null }
+export interface RunLine { name: string; st: 'wait' | 'run' | 'done' | 'bad' | 'skip'; msg: string }
+export interface Live { id: string; st: string; err?: string; msg?: string; n?: number; total?: number; log?: RunLine[]; items?: DItem[]; acct?: string; month?: string }
+export interface RunRow { acct: string; name: string; platform: string; month: string; status: string; profit: Pence | null; ebay: Pence | null; sales: Pence | null; orders: number; noCost: number; bad: number; warn: number; missing: string[]; mine: boolean }
+export interface Run { id: string; at: string; acct: string; month: string; items: DItem[]; st: string; err: string; ms: number; files: number; log: RunLine[]; rows: RunRow[]; ask: { fid: string; i: number; file: string; sheet: string; label: string; month: string }[]; nAsk: number }
+export interface PastRun { id: string; at: string; acct: string; acctName: string; month: string; items: DItem[]; nItems?: number; files: number; keys: string[]; nKeys?: number; st: string; ms: number }
+export interface Need { k: string; t: string; need: boolean; done: boolean; skipped: boolean; why: string; how: string[]; files: string[] }
+export interface Plan { need: Need[]; src: DItem[]; sug: { id: string; title: string; path: string; n: number; last: string }[]; months: string[] }
+export interface Auto { helper: null | { down?: boolean; connected?: boolean; server?: boolean; lastRun?: { at: string; ok: boolean; why?: string; folders?: number; fresh?: number } | null; lastMail?: { at: string; ok: boolean; subject?: string } | null; bk?: { at: string; error: string; inServer: number } | null }; night: null | { at?: string; ok?: boolean; why?: string; files?: number; rows?: number; mistakes?: number; none?: boolean; down?: boolean }; backups: null | { n?: number; newest?: string; down?: boolean } }

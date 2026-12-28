@@ -9,6 +9,7 @@ import { theme } from './ui/theme';
 import { Shell, useKeys } from './ui/Shell';
 import { GuideProvider } from './ui/guide';
 import { DataProvider } from './engine/data';
+import { ConnProvider } from './engine/conn';
 import { setFavicon } from './ui/Brand';
 setFavicon();
 import { Skeleton } from 'antd';
@@ -34,6 +35,8 @@ const Health = lazy(() => import('./pages/Health'));
 const StockPage = lazy(() => import('./pages/Stock'));
 const HistoryPage = lazy(() => import('./pages/History'));
 const Lists = lazy(() => import('./pages/Lists'));
+const Drive = lazy(() => import('./pages/Drive'));
+const Start = lazy(() => import('./pages/Start'));
 
 function Routed() {
   useKeys();
@@ -61,6 +64,8 @@ function Routed() {
         <Route path="/stock" element={<StockPage />} />
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/lists" element={<Lists />} />
+        <Route path="/drive" element={<Drive />} />
+        <Route path="/start" element={<Start />} />
         <Route path="/audit/:acct/:month" element={<LedgerPage />} />
         <Route path="*" element={<Today />} />
       </Routes></Suspense>
@@ -78,7 +83,7 @@ function Root() {
         <HashRouter>
           <Refine routerProvider={routerProvider} options={{ disableTelemetry: true, syncWithLocation: true }}
             resources={[{ name: 'today', list: '/' }, { name: 'board', list: '/board' }, { name: 'todo', list: '/todo' }, { name: 'missing', list: '/missing' }, { name: 'close', list: '/close' }]}>
-            <GuideProvider><DataProvider><Routed /></DataProvider></GuideProvider>
+            <GuideProvider><DataProvider><ConnProvider><Routed /></ConnProvider></DataProvider></GuideProvider>
           </Refine>
         </HashRouter>
       </AntApp>
