@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.45.1";
+const APPV = "3.45.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -6493,5 +6493,15 @@ Object.assign(window.AD_API, {
 });
 // a pasted link waits for a running check instead of being passed over silently
 { const _il345 = window.AD_API.importLinks; window.AD_API.importLinks = async function (t) { if (!gwOk()) await gwSilent(); if (AUD.run) return jx({ out: [{ what: 'Links', err: 'An audit is running. Wait until it is finished, then press Read again.' }] }); if (DRV.busy) { await drvFree(true); DCH.full = 0; } return _il345.apply(this, arguments); }; }
+/* v3.45.2 — the same small questions ("which months are there", "whose folder is this") were worked out thousands of times for one board (live: 6 s).
+   While ONE read-only answer is being made nothing can change, so each is worked out once and forgotten at the end of that answer. */
+const FRM = { n: 0, m: new Map(), off: false };
+{ const once = (name, f, key, copy) => function () { if (!FRM.n || FRM.off) return f.apply(this, arguments); const k = name + '|' + key.apply(null, arguments); if (!FRM.m.has(k)) FRM.m.set(k, f.apply(this, arguments)); const v = FRM.m.get(k); return copy ? copy(v) : v; };
+  auditMonths = once('months', auditMonths, () => '', x => x.slice());
+  guessAcct = once('acct', guessAcct, t => String(t));
+  stmtByFolder = once('stmt', stmtByFolder, (a, m) => a + '|' + m);
+  anomalies = once('anom', anomalies, a => a.id + '|' + !!S.showOld + '|' + !!reviewModel._all, x => { const r = {}; for (const k in x) r[k] = x[k].map(f => Object.assign({}, f)); return r; });
+  const _iv = invalidate; invalidate = function () { FRM.m.clear(); return _iv.apply(this, arguments); };
+  ['board', 'group', 'checks', 'checklist', 'preLock', 'bank'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = function () { if (!FRM.n) FRM.m.clear(); FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) FRM.m.clear(); } }; }); }
 </script>
 </body></html>
