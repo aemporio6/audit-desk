@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.47.4";
+const APPV = "3.47.5";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -589,7 +589,7 @@ function describe(rec) {
   return M;
 }
 // accounts fixed from the original folder: files from anywhere else (old Drive links, e-mail links) are kept but not used
-const outsideFixed = f => { const P = K.prefs || {}; if (!P.fixedAcc || !f.driveId || f.handUp) return false; /* files added by hand always count */ if ((P.driveRoots || []).some(r => r.id === f.driveId)) return false; /* a file shared by link counts */ const R = (P.driveRoots || []).filter(r => r.ro).map(r => r.title || r.name).filter(Boolean); if (!R.length) return false; const p = String(f.path || ''); if (R.some(n => p === n || p.startsWith(n + '/'))) return false; return !f.parts.some(q => (q.acct && q.acct !== '*' && acctById(q.acct)) || ['ae_orders', 'ae_refunds', 'statement', 'stmt_image', 'ebay_txn', 'ebay_orders'].includes(q.kind)); };
+const outsideFixed = f => { const P = K.prefs || {}; if (!P.fixedAcc || !f.driveId || f.handUp) return false; /* files added by hand always count */ if ((P.driveRoots || []).some(r => r.id === f.driveId)) return false; /* a file shared by link counts */ const R = (P.driveRoots || []).filter(r => r.ro || !r.off).map(r => r.title || r.name).filter(Boolean); if (!R.length) return false; const p = String(f.path || ''); if (R.some(n => p === n || p.startsWith(n + '/'))) return false; return !f.parts.some(q => (q.acct && q.acct !== '*' && acctById(q.acct)) || ['ae_orders', 'ae_refunds', 'statement', 'stmt_image', 'ebay_txn', 'ebay_orders'].includes(q.kind)); };
 const partsNow = kind => FILES.filter(f => f.status !== 'ignored' && !outsideFixed(f)).flatMap(f => f.parts.map(p => Object.assign(p, { _file: f }))).filter(p => (!kind || p.kind === kind) && !p.ignored);
 // while one answer is being made (see FRM at the end) the list is made once and handed out as a copy
 const activeParts = kind => { const M = activeParts.memo; if (!M) return partsNow(kind); if (!M.has('')) { const L = partsNow(), by = new Map([['', L]]); L.forEach(p => { const x = by.get(p.kind); if (x) x.push(p); else by.set(p.kind, [p]); }); by.forEach((v, k) => M.set(k, v)); } return (M.get(kind || '') || []).slice(); };
@@ -1646,8 +1646,8 @@ async function gwFetch(url, opt = {}) {
   return r;
 }
 const DAPI = 'https://www.googleapis.com/drive/v3/files';
-const FIELDS = 'id,name,mimeType,modifiedTime,size,parents,webViewLink,shortcutDetails';
-const toMeta = f => ({ target: f.shortcutDetails && f.shortcutDetails.targetId || undefined, targetMime: f.shortcutDetails && f.shortcutDetails.targetMimeType || undefined, id: f.id, title: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime, fileSize: f.size, size: f.size, parentId: (f.parents || [])[0], viewUrl: f.webViewLink });
+const FIELDS = 'id,name,mimeType,modifiedTime,size,parents,webViewLink,shortcutDetails,trashed';
+const toMeta = f => ({ trashed: f.trashed || undefined, target: f.shortcutDetails && f.shortcutDetails.targetId || undefined, targetMime: f.shortcutDetails && f.shortcutDetails.targetMimeType || undefined, id: f.id, title: f.name, mimeType: f.mimeType, modifiedTime: f.modifiedTime, fileSize: f.size, size: f.size, parentId: (f.parents || [])[0], viewUrl: f.webViewLink });
 function toV3(q) { return q.replace(/parentId = '([^']+)'/g, "'$1' in parents").replace(/\btitle\b/g, 'name') + " and trashed = false"; }
 function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); }
 // same interface the Drive code already uses (search_files, get_file_metadata, download_file_content, create_file, update_file)
@@ -1771,16 +1771,17 @@ async function driveSync(manual) {
   const seen = DRV.seen;
   let found = [], newOnes = 0; const out = [];
   try {
-    for (const r of roots().filter(r => !drvNever(r.id) && (DRV.only ? r.id === DRV.only : !r.off) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
+    const listed = new Set(); /* folders whose whole list was really seen in THIS check */
+    for (const r of roots().filter(r => !drvNever(r.id) && (DRV.only ? r.id === DRV.only : !r.off))) { /* v3.47.5: every folder in “My audit folders” is read. Before, two folders without the view-only mark were in the list but never read (live 28-12), and their 28 files were then taken for deleted */
       // a root can be a folder or a single file (for example a Google Sheet)
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: r.id, excludeContentSnippets: true })); } catch (e) { if (e && (e.code === 'tool_error')) { r.bad = true; continue; } throw e; }
-      const n0 = found.length;
+      const n0 = found.length; if (!meta || !meta.id) continue;
       if (meta && meta.mimeType === 'application/vnd.google-apps.folder') await walkDrive(r.id, (r.base ? r.base + '/' : '') + (meta.title || r.name), found, 0);
       else if (meta && meta.id) found.push(Object.assign({ path: r.base || '' }, meta));
       if (r.skip) { let rx = null; try { rx = new RegExp(r.skip, 'i'); } catch (e) { } if (rx) { const keep = found.slice(n0).filter(f => !rx.test((f.path || '') + '/' + (f.title || ''))); found.splice(n0, found.length - n0, ...keep); } }
       { const keep = found.slice(n0).filter(f => !(typeof PRIV_NAME !== 'undefined' && PRIV_NAME.test(f.title || ''))); found.splice(n0, found.length - n0, ...keep); } // private files (logins, card / bank details) are not read
       for (let i = n0; i < found.length; i++) found[i]._root = r;
-      r.lastRead = new Date().toISOString(); r.count = found.length - n0; r.bad = false; if (meta && meta.title) r.title = meta.title; r.isFolder = !!(meta && meta.mimeType === 'application/vnd.google-apps.folder');
+      r.lastRead = new Date().toISOString(); r.count = found.length - n0; r.bad = false; if (meta && meta.title) r.title = meta.title; r.isFolder = !!(meta && meta.mimeType === 'application/vnd.google-apps.folder'); if (r.isFolder) listed.add(r.id);
     }
     // whole Drive: audit files anywhere (spreadsheets / reports of the last 60 days, screenshots and statements by name)
     if ((K.prefs.driveScope || 'some') === 'all' && !DRV.only && K.prefs.drvOnly === false) { /* v3.46.0: only the audit folders are read */
@@ -1818,16 +1819,17 @@ async function driveSync(manual) {
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
-    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f) && inActive(f)); /* a file that is itself a link root is never removed */
+    if (!roots().some(r => r.bad) && !DRV.only) { const inListed = f => roots().some(r => listed.has(r.id) && underPath(f, r.title || r.name || '')); /* only a folder that was listed just now can miss a file */ const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f) && inActive(f) && inListed(f)); /* a file that is itself a link root is never removed */
       /* v3.43.1 — SAFETY: a file is only taken out after Drive has not listed it on 3 checks over at least 2 days, and never more than 10 files (or 5 %) at once.
          Seen live 19-12: one incomplete Drive listing removed 595 of 728 files in one go. */
       const now = Date.now(), miss = K.prefs.driveMiss = K.prefs.driveMiss || {}; found.forEach(f => { delete miss[f.id]; });
       const sure = gone.filter(g => { const m = miss[g.driveId] = miss[g.driveId] || { n: 0, first: now }; m.n++; m.last = now; return m.n >= 3 && now - m.first > 2 * 864e5; });
       const cap = Math.max(10, Math.round(FILES.filter(f => f.driveId).length * 0.05));
       if (gone.length && sure.length < gone.length) log(`Drive did not list ${gone.length} file${gone.length > 1 ? 's' : ''} this time. Kept them; ${sure.length ? sure.length + ' are gone for good and' : 'none is'} taken out.`);
-      if (sure.length > cap) { log(`Drive listing looks incomplete (${sure.length} files missing). Nothing was taken out; check the folder.`); gone.length = 0; } else { gone.length = 0; gone.push(...sure); }
+      if (sure.length > cap) { log(`Drive listing looks incomplete (${sure.length} files missing). Nothing was taken out; check the folder.`); gone.length = 0; } else { gone.length = 0; /* v3.47.5: the last word has the file itself – Google is asked for each one; it is only taken out when Google says it is not there or in the bin */
+        for (const g of sure) { let there = true; try { const mt = pay(await gcall('get_file_metadata', { fileId: g.driveId, excludeContentSnippets: true })); there = !!(mt && mt.id) && !mt.trashed; } catch (e) { there = !(e && e.code === 'tool_error'); } if (there) { delete miss[g.driveId]; } else gone.push(g); } if (gone.length) log(`Taken out of the audit, because they are no longer in Google Drive (${gone.length}): ${gone.slice(0, 12).map(g => g.name).join(', ')}${gone.length > 12 ? ' …' : ''}. A copy stays on this device.`); }
       save('prefs');
-      for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
+      for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.put('archive', g.id, Object.assign({}, g, { goneAt: new Date().toISOString(), asideAt: new Date().toISOString() })).catch(() => { }); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
     K.prefs.driveLast = new Date().toISOString(); K.prefs.driveFound = found.length;
     await DB.put('kv', 'driveSeen', seen).catch(() => { }); await save('prefs'); invalidate();
     if (out.length) S.results = out.concat(S.results).slice(0, 40);
