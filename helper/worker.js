@@ -1,10 +1,16 @@
-// Audit Desk helper (Cloudflare Worker) — v2
+// Audit Desk helper (Cloudflare Worker) — v4 (28-12-2026)
 // 1. Keeps Google connected for the tool (/exchange, /refresh) – the client secret stays here only.
 // 2. Works while the tool is closed: every hour it looks in the Drive folders you gave the tool,
 //    notes new files, and emails the owner (new files arrived; on the 5th and 10th: files still missing).
 // Settings (Cloudflare › Worker › Settings): GOOGLE_CLIENT_ID (text), GOOGLE_CLIENT_SECRET (secret),
 //   ALLOWED_ORIGIN (text, comma separated: https://aemporio6.github.io,https://audit.moreorderz.com). Binding: KV namespace named AD. Cron trigger: 0 * * * *
 // No audit data is kept here: only the folder IDs, file names seen, and the short status the tool sends.
+
+// Cloudflare's free plan allows 50 outside requests per run. Every request is counted here and a run stops in time; what is left is done in the next hour.
+// (19-12 to 28-12 the walk through a big folder used all 50, so the night pass, the backup copy and the morning e-mail after it never ran.)
+const LIMIT = 44, USE = { n: 0 };
+class Full extends Error { constructor() { super('request limit of this run reached – goes on in the next hour'); this.full = true; } }
+async function go(u, o) { if (USE.n >= LIMIT) throw new Full(); USE.n++; return fetch(u, o); }
 
 const J = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', ...h } });
 
@@ -15,7 +21,7 @@ function cors(env, req) {
 }
 
 async function google(env, params) {
-  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+  const r = await go('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, ...params }) });
   let j = {}; try { j = await r.json(); } catch (e) { }
   return { ok: r.ok, status: r.status, j };
@@ -27,60 +33,74 @@ async function accessToken(env) {
   return g.ok ? g.j.access_token : null;
 }
 
-async function drive(tok, q, fields = 'files(id,name,mimeType,modifiedTime,parents)') {
+async function drive(tok, q, fields) {
   const out = []; let page = '';
   do {
     const u = 'https://www.googleapis.com/drive/v3/files?' + new URLSearchParams({ q, fields: 'nextPageToken,' + fields, pageSize: '200', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', ...(page ? { pageToken: page } : {}) });
-    const r = await fetch(u, { headers: { Authorization: 'Bearer ' + tok } }); if (!r.ok) throw new Error('Drive ' + r.status);
+    const r = await go(u, { headers: { Authorization: 'Bearer ' + tok } }); if (!r.ok) throw new Error('Drive ' + r.status);
     const j = await r.json(); out.push(...(j.files || [])); page = j.nextPageToken || '';
   } while (page && out.length < 2000);
   return out;
 }
 
-// every file under a folder (sub-folders too, max 4 levels)
-async function filesUnder(tok, id, depth = 0, path = '') {
-  if (depth > 4) return [];
-  const items = await drive(tok, `'${id}' in parents and trashed = false`);
+// what changed in Drive since the last look: one or two small questions instead of a walk through hundreds of folders
+async function changed(env, tok, folders, no) {
+  const H = { headers: { Authorization: 'Bearer ' + tok } }, D = 'https://www.googleapis.com/drive/v3/';
+  let page = await env.AD.get('chg');
+  if (!page) { const j = await (await go(D + 'changes/startPageToken?supportsAllDrives=true', H)).json(); if (j.startPageToken) await env.AD.put('chg', j.startPageToken); return { list: [], first: true }; }
+  const list = []; let next = '', g = 0;
+  do {
+    const r = await go(D + 'changes?' + new URLSearchParams({ pageToken: page, pageSize: '500', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', fields: 'nextPageToken,newStartPageToken,changes(fileId,removed,file(id,name,mimeType,modifiedTime,createdTime,parents,trashed))' }), H);
+    if (r.status === 400 || r.status === 404 || r.status === 410) { await env.AD.put('chg', ''); return { list: [], first: true }; } // the bookmark is too old: start a new one next time
+    if (!r.ok) throw new Error('Drive ' + r.status);
+    const j = await r.json(); list.push(...(j.changes || [])); page = j.nextPageToken || ''; next = j.newStartPageToken || next;
+  } while (page && ++g < 6);
+  // which of them are inside the folders the tool reads? the way up is remembered, so a folder is asked for only once
+  const tree = JSON.parse(await env.AD.get('tree') || '{}'), ok = new Map(folders.map(f => [f.id, f.name || '']));
+  const up = async id => { if (!tree[id]) { const r = await go(D + `files/${id}?fields=id,name,parents&supportsAllDrives=true`, H); const j = r.ok ? await r.json() : {}; tree[id] = { n: j.name || '', p: (j.parents || [])[0] || '' }; } return tree[id]; };
   const out = [];
-  for (const f of items) {
-    if (f.mimeType === 'application/vnd.google-apps.folder') out.push(...await filesUnder(tok, f.id, depth + 1, path + f.name + '/'));
-    else out.push({ id: f.id, name: f.name, path, modified: f.modifiedTime });
-  }
-  return out;
+  try {
+    for (const c of list) { const f = c.file; if (c.removed || !f || f.trashed || f.mimeType === 'application/vnd.google-apps.folder' || /^Audit Desk (data|member data|backup|app)/i.test(f.name || '')) { if (f && f.mimeType === 'application/vnd.google-apps.folder') delete tree[f.id]; continue; }
+      let hit = ok.has(f.id) ? f.id : '', path = '', id = (f.parents || [])[0] || '', deep = 0;
+      while (id && deep++ < 12) { if (no.has(id)) { hit = ''; break; } if (ok.has(id) && !hit) { hit = id; break; } const t = await up(id); path = t.n + '/' + path; id = t.p; }
+      if (hit) out.push({ id: f.id, name: f.name, path: hit === f.id ? '' : path, folder: ok.get(hit) || hit, modified: f.modifiedTime, created: f.createdTime || '' }); }
+  } finally { const k = Object.keys(tree); if (k.length > 4000) k.slice(0, k.length - 4000).forEach(x => delete tree[x]); await env.AD.put('tree', JSON.stringify(tree)); } // also kept when the limit is reached, so the next hour gets further
+  if (next) await env.AD.put('chg', next);
+  return { list: out };
 }
 
 function b64url(s) { return btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 async function mail(env, tok, subject, text) {
   const to = await env.AD.get('owner'); if (!to) return false;
   const raw = [`To: ${to}`, `Subject: =?UTF-8?B?${btoa(unescape(encodeURIComponent(subject)))}?=`, 'Content-Type: text/plain; charset=UTF-8', '', text].join('\r\n');
-  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw: b64url(raw) }) });
+  const r = await go('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw: b64url(raw) }) });
   await env.AD.put('lastMail', JSON.stringify({ at: new Date().toISOString(), ok: r.ok, status: r.status, subject }));
   return r.ok;
 }
 
 // ---------- your own server (audit.moreorderz.com): backups into Drive while the tool is closed, and the morning message ----------
-async function srv(env, path) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return null; const r = await fetch(S.url + '/index.php?r=' + path, { headers: { 'X-Api-Key': S.key } }); if (!r.ok) throw new Error('server ' + r.status); return r; }
+async function srv(env, path) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return null; const r = await go(S.url + '/index.php?r=' + path, { headers: { 'X-Api-Key': S.key } }); if (!r.ok) throw new Error('server ' + r.status); return r; }
 // night audit: hand the server a short Google Drive pass (about 50 minutes); the server's night job reads Drive with it, read only
 async function nightPass(env, tok) { const S = JSON.parse(await env.AD.get('server') || 'null'); if (!S) return { ok: false, why: 'server not linked' };
-  const r = await fetch(S.url + '/index.php?r=night/token', { method: 'POST', headers: { 'X-Api-Key': S.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: tok }) });
+  const r = await go(S.url + '/index.php?r=night/token', { method: 'POST', headers: { 'X-Api-Key': S.key, 'Content-Type': 'application/json' }, body: JSON.stringify({ access_token: tok }) });
   const res = { at: new Date().toISOString(), ok: r.ok, status: r.status }; await env.AD.put('nightPass', JSON.stringify(res)); return res; }
 const BK_FOLDER = 'Audit Desk – Backups';
 async function backupSync(env, tok) {
   const L = ((await (await srv(env, 'backups')).json()).backups) || []; if (!L.length) return { added: 0, removed: 0 };
   const H = { Authorization: 'Bearer ' + tok };
   let fid = (await drive(tok, `name = '${BK_FOLDER}' and mimeType = 'application/vnd.google-apps.folder' and 'me' in owners and trashed = false`, 'files(id)'))[0];
-  fid = fid ? fid.id : (await (await fetch('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: BK_FOLDER, mimeType: 'application/vnd.google-apps.folder' }) })).json()).id;
+  fid = fid ? fid.id : (await (await go('https://www.googleapis.com/drive/v3/files?fields=id', { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: BK_FOLDER, mimeType: 'application/vnd.google-apps.folder' }) })).json()).id;
   const D = await drive(tok, `'${fid}' in parents and trashed = false and appProperties has { key='adBackup' and value='1' }`, 'files(id,name,appProperties)');
   const have = {}; D.forEach(f => { const d = (f.appProperties || {}).date; if (d) have[d] = f; });
-  let added = 0, removed = 0;
-  const trash = id => fetch(`https://www.googleapis.com/drive/v3/files/${id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
-  for (const b of L) { const f = have[b.date]; if (f && (f.appProperties || {}).sha256 === (b.sha256 || '')) continue; if (f) await trash(f.id);
+  let added = 0, removed = 0, left = 0;
+  const trash = id => go(`https://www.googleapis.com/drive/v3/files/${id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
+  for (const b of L) { const f = have[b.date]; if (f && (f.appProperties || {}).sha256 === (b.sha256 || '')) continue; if (USE.n > LIMIT - 5) { left++; continue; } if (f) await trash(f.id);
     const blob = await (await srv(env, `backups/${b.date}/file`)).arrayBuffer(); const bd = 'adbk' + Date.now();
     const meta = { name: `Audit Desk backup ${b.date}.json.gz`, parents: [fid], appProperties: { adBackup: '1', date: b.date, sha256: b.sha256 || '' } };
     const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/gzip\r\n\r\n`, blob, `\r\n--${bd}--`]);
-    const r = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { ...H, 'Content-Type': `multipart/related; boundary=${bd}` }, body }); if (r.ok) added++; }
-  const keep = new Set(L.map(b => b.date)); for (const f of D) { const d = (f.appProperties || {}).date; if (d && !keep.has(d)) { await trash(f.id); removed++; } }
-  const res = { at: new Date().toISOString(), added, removed, inServer: L.length, newest: L[L.length - 1] }; await env.AD.put('bkSync', JSON.stringify(res)); return res;
+    const r = await go('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id', { method: 'POST', headers: { ...H, 'Content-Type': `multipart/related; boundary=${bd}` }, body }); if (r.ok) added++; }
+  const keep = new Set(L.map(b => b.date)); for (const f of D) { const d = (f.appProperties || {}).date; if (d && !keep.has(d) && USE.n < LIMIT - 2) { await trash(f.id); removed++; } }
+  const res = { at: new Date().toISOString(), added, removed, left, inServer: L.length, newest: L[L.length - 1] }; await env.AD.put('bkSync', JSON.stringify(res)); return res;
 }
 const gbp = p => (p < 0 ? '-£' : '£') + (Math.abs(p || 0) / 100).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 async function morning(env, tok) {
@@ -102,37 +122,37 @@ async function morning(env, tok) {
   if (backups) { const nw = backups[backups.length - 1]; L.push(`BACKUPS: ${backups.length} kept, newest ${nw ? nw.date : 'none'}${bk ? `, Google Drive copy checked ${bk.at.slice(0, 10)}` : ''}`); L.push(''); }
   if (access && access.ok) { L.push(access.alerts && access.alerts.length ? `⚠ SERVER ALERT: ${access.alerts.join(' · ')}` : `SERVER: no alerts (${access.fails || 0} refused sign-ins in 24 hours)`); L.push(''); }
   if (!board.length && !(st && st.missing && st.missing.length)) L.push('Open the tool once so it can send its latest numbers for this message.', '');
-  L.push('Open Audit Desk: https://audit.moreorderz.com  (or https://aemporio6.github.io/audit-desk)');
+  L.push('Open Audit Desk: https://audit.moreorderz.com/next/');
   const bad = board.filter(b => b.bad).length;
   return mail(env, tok, bad ? `Audit Desk morning: ${bad} with mistakes` : 'Audit Desk morning: all clear', L.join('\n'));
 }
 
-async function hourly(env) {
-  if (!env.AD) return { ok: false, why: 'no KV' };
-  const tok = await accessToken(env); if (!tok) { await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), ok: false, why: 'not connected' })); return { ok: false }; }
-  const folders = JSON.parse(await env.AD.get('folders') || '[]');
-  const seen = JSON.parse(await env.AD.get('seen') || '{}'); const first = !Object.keys(seen).length;
-  const news = JSON.parse(await env.AD.get('news') || '[]'); const fresh = [];
-  for (const f of folders) {
-    let list = []; try { list = await filesUnder(tok, f.id); } catch (e) { continue; }
-    for (const x of list) { const k = x.id + '@' + x.modified; if (!seen[x.id] || seen[x.id] !== x.modified) { if (!first) fresh.push({ ...x, folder: f.name || f.id }); seen[x.id] = x.modified; } }
-  }
-  if (fresh.length) { news.push(...fresh.map(x => ({ id: x.id, name: x.name, path: x.path, folder: x.folder, at: new Date().toISOString() }))); }
-  await env.AD.put('seen', JSON.stringify(seen)); await env.AD.put('news', JSON.stringify(news.slice(-300)));
-  if (fresh.length) await mail(env, tok, `Audit Desk: ${fresh.length} new file${fresh.length > 1 ? 's' : ''} in Drive`, `New or changed files in your Audit Desk folders:\n\n${fresh.slice(0, 40).map(x => `• ${x.path}${x.name}`).join('\n')}${fresh.length > 40 ? '\n…' : ''}\n\nOpen Audit Desk and they are read and audited by themselves:\nhttps://aemporio6.github.io/audit-desk\n`);
-  // reminders on the 5th and 10th at 9:00 (UK time is close enough to UTC for this)
-  const d = new Date(), day = d.getUTCDate(), hr = d.getUTCHours(), key = d.toISOString().slice(0, 10);
-  if ((day === 5 || day === 10) && hr === 9 && await env.AD.get('remind') !== key) {
-    const st = JSON.parse(await env.AD.get('status') || 'null');
-    if (st && st.missing && st.missing.length) await mail(env, tok, `Audit Desk: files still missing for ${st.month}`, `${st.text}\n\nAudit Desk status from ${st.at.slice(0, 10)}: ${st.summary || ''}\nhttps://aemporio6.github.io/audit-desk\n`);
-    await env.AD.put('remind', key);
-  }
-  // 03:00 Pakistan (22:00 UTC, after the server backup at 21:30 UTC): copy backups into Drive · 08:00 Pakistan (03:00 UTC): morning message
-  if (hr === 20 && await env.AD.get('nightDay') !== key) { try { await nightPass(env, tok); } catch (e) { } await env.AD.put('nightDay', key); }
-  if (hr === 22 && await env.AD.get('bkday') !== key) { try { await backupSync(env, tok); } catch (e) { await env.AD.put('bkSync', JSON.stringify({ at: new Date().toISOString(), error: String(e.message || e) })); } await env.AD.put('bkday', key); }
-  if (hr === 3 && await env.AD.get('morningDay') !== key && await env.AD.get('morningOff') !== '1') { await morning(env, tok); await env.AD.put('morningDay', key); }
-  await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), ok: true, folders: folders.length, fresh: fresh.length }));
-  return { ok: true, fresh: fresh.length };
+// a daily job: from its hour on, tried every hour until it worked (at most `hours` long), once a day. A job that failed is never marked as done.
+async function daily(env, name, start, hours, now, run) {
+  const since = (now.getUTCHours() - start + 24) % 24; if (since >= hours) return null;
+  const day = new Date(now.getTime() - since * 3600e3).toISOString().slice(0, 10); if (await env.AD.get(name) === day) return null;
+  let r; try { r = await run(); } catch (e) { r = { ok: false, why: String(e.message || e) }; }
+  if (r && r.ok) await env.AD.put(name, day); return { ok: !!(r && r.ok), why: (r && r.why) || '' };
+}
+
+async function hourly(env, now = new Date()) {
+  if (!env.AD) return { ok: false, why: 'no KV' }; USE.n = 0;
+  const done = async o => { await env.AD.put('lastRun', JSON.stringify({ at: new Date().toISOString(), used: USE.n, ...o })); return o; };
+  const tok = await accessToken(env).catch(() => null); if (!tok) return done({ ok: false, why: 'not connected' });
+  const jobs = {}, put = (k, r) => { if (r) jobs[k] = r; };
+  // the fixed jobs come FIRST; the look in Drive may only use what is left
+  put('night', await daily(env, 'nightDay', 20, 4, now, () => nightPass(env, tok))); // 01:00 Pakistan: pass for the night audit on the server
+  put('backup', await daily(env, 'bkday', 22, 8, now, async () => { try { const r = await backupSync(env, tok); return { ok: !r.left, why: r.left ? `${r.left} left for the next hour` : '' }; } catch (e) { await env.AD.put('bkSync', JSON.stringify({ at: new Date().toISOString(), error: String(e.message || e) })); throw e; } })); // 03:00 Pakistan
+  if (await env.AD.get('morningOff') !== '1') put('morning', await daily(env, 'morningDay', 3, 6, now, async () => ({ ok: await morning(env, tok), why: 'the e-mail was not taken' }))); // 08:00 Pakistan
+  const d = now.getUTCDate(); if (d === 5 || d === 10) put('remind', await daily(env, 'remind', 9, 6, now, async () => { const st = JSON.parse(await env.AD.get('status') || 'null'); if (!(st && st.missing && st.missing.length)) return { ok: true };
+    return { ok: await mail(env, tok, `Audit Desk: files still missing for ${st.month}`, `${st.text}\n\nAudit Desk status from ${st.at.slice(0, 10)}: ${st.summary || ''}\nhttps://audit.moreorderz.com/next/\n`) }; }));
+  const folders = JSON.parse(await env.AD.get('folders') || '[]'), no = new Set(JSON.parse(await env.AD.get('foldersNo') || '[]'));
+  const seen = JSON.parse(await env.AD.get('seen') || '{}'), news = JSON.parse(await env.AD.get('news') || '[]'); let fresh = [], born = [], why = '';
+  if (folders.length) try { const c = await changed(env, tok, folders, no); fresh = c.list.filter(x => seen[x.id] !== x.modified); born = fresh.filter(x => !seen[x.id] && now - Date.parse(x.created || 0) < 3 * 864e5); fresh.forEach(x => { seen[x.id] = x.modified; }); } catch (e) { why = String(e.message || e); }
+  if (fresh.length) { news.push(...fresh.map(x => ({ id: x.id, name: x.name, path: x.path, folder: x.folder, at: new Date().toISOString() }))); await env.AD.put('seen', JSON.stringify(seen)); await env.AD.put('news', JSON.stringify(news.slice(-300))); }
+  // one e-mail for NEW files; a sheet somebody only edits does not write to you every hour
+  if (born.length) await mail(env, tok, `Audit Desk: ${born.length} new file${born.length > 1 ? 's' : ''} in Drive`, `New files in your Audit Desk folders:\n\n${born.slice(0, 40).map(x => `• ${x.path}${x.name}`).join('\n')}${born.length > 40 ? '\n…' : ''}\n\nOpen Audit Desk and they are read and audited by themselves:\nhttps://audit.moreorderz.com/next/\n`).catch(() => false);
+  return done({ ok: !why, why, folders: folders.length, fresh: fresh.length, jobs });
 }
 
 export default {
@@ -167,14 +187,14 @@ export default {
     if (!env.AD) return J({ error: 'helper has no storage (KV binding AD)' }, 501, c.h);
     const key = await env.AD.get('key'); if (!key || b.key !== key) return J({ error: 'wrong key' }, 401, c.h);
     // the tool tells the helper which Drive folders to watch, and its short status (for the reminders)
-    if (url.pathname === '/watch') { const f = (b.folders || []).filter(x => x && /^[A-Za-z0-9_-]{10,}$/.test(x.id)).slice(0, 50); await env.AD.put('folders', JSON.stringify(f)); return J({ ok: true, folders: f.length }, 200, c.h); }
+    if (url.pathname === '/watch') { const f = (b.folders || []).filter(x => x && /^[A-Za-z0-9_-]{10,}$/.test(x.id)).slice(0, 50); await env.AD.put('folders', JSON.stringify(f)); await env.AD.put('foldersNo', JSON.stringify((b.never || []).map(String).filter(x => /^[A-Za-z0-9_-]{10,}$/.test(x)).slice(0, 500))); return J({ ok: true, folders: f.length }, 200, c.h); }
     if (url.pathname === '/status') { const board = (Array.isArray(b.board) ? b.board : []).slice(0, 80).map(x => ({ acct: String(x.acct || '').slice(0, 80), month: String(x.month || '').slice(0, 30), profit: Math.round(+x.profit || 0), bad: +x.bad || 0, warn: +x.warn || 0, lock: !!x.lock })); await env.AD.put('status', JSON.stringify({ at: new Date().toISOString(), month: String(b.month || ''), missing: (b.missing || []).slice(0, 100), text: String(b.text || '').slice(0, 5000), summary: String(b.summary || '').slice(0, 500), board })); if (typeof b.morning === 'boolean') await env.AD.put('morningOff', b.morning ? '0' : '1'); return J({ ok: true }, 200, c.h); }
     // the tool gives the helper a read key for your own server (backups into Drive, morning message)
     if (url.pathname === '/server') { const u = String(b.url || ''); if (!/^https:\/\/audit\.moreorderz\.com\/api$/.test(u) || !/^adk_[0-9a-f]{48}$/.test(String(b.server_key || ''))) return J({ error: 'bad server settings' }, 400, c.h); await env.AD.put('server', JSON.stringify({ url: u, key: b.server_key })); return J({ ok: true }, 200, c.h); }
-    if (url.pathname === '/backup-sync') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); try { return J(await backupSync(env, tok), 200, c.h); } catch (e) { return J({ error: String(e.message || e) }, 500, c.h); } }
-    if (url.pathname === '/night-pass') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J(await nightPass(env, tok), 200, c.h); }
-    if (url.pathname === '/morning') { const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J({ ok: await morning(env, tok) }, 200, c.h); }
-    if (url.pathname === '/news') { const n = JSON.parse(await env.AD.get('news') || '[]'); if (b.clear) await env.AD.put('news', '[]'); return J({ news: n, lastRun: JSON.parse(await env.AD.get('lastRun') || 'null'), lastMail: JSON.parse(await env.AD.get('lastMail') || 'null'), bkSync: JSON.parse(await env.AD.get('bkSync') || 'null'), server: !!(await env.AD.get('server')), connected: !!(await env.AD.get('rt')), owner: await env.AD.get('owner') }, 200, c.h); }
+    if (url.pathname === '/backup-sync') { USE.n = 0; const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); try { return J(await backupSync(env, tok), 200, c.h); } catch (e) { return J({ error: String(e.message || e) }, 500, c.h); } }
+    if (url.pathname === '/night-pass') { USE.n = 0; const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J(await nightPass(env, tok), 200, c.h); }
+    if (url.pathname === '/morning') { USE.n = 0; const tok = await accessToken(env); if (!tok) return J({ error: 'not connected' }, 400, c.h); return J({ ok: await morning(env, tok) }, 200, c.h); }
+    if (url.pathname === '/news') { const n = JSON.parse(await env.AD.get('news') || '[]'); if (b.clear) await env.AD.put('news', '[]'); return J({ news: n, lastRun: JSON.parse(await env.AD.get('lastRun') || 'null'), lastMail: JSON.parse(await env.AD.get('lastMail') || 'null'), bkSync: JSON.parse(await env.AD.get('bkSync') || 'null'), version: 4, server: !!(await env.AD.get('server')), connected: !!(await env.AD.get('rt')), owner: await env.AD.get('owner') }, 200, c.h); }
     if (url.pathname === '/run') { const r = await hourly(env); return J(r, 200, c.h); }
     return J({ error: 'unknown' }, 404, c.h);
   },

@@ -8,6 +8,9 @@ globalThis.fetch = async (u, o = {}) => { u = String(u);
   const R = (j, s = 200) => new Response(JSON.stringify(j), { status: s, headers: { 'Content-Type': 'application/json' } });
   if (u.includes('oauth2.googleapis.com/token')) { const p = new URLSearchParams(o.body); if (p.get('client_secret') !== 'sec') return R({ error: 'bad' }, 400); return p.get('grant_type') === 'authorization_code' ? R({ access_token: 'AT', expires_in: 3600, refresh_token: 'RT-' + p.get('code'), scope: 'drive gmail.send' }) : R({ access_token: 'AT2', expires_in: 3600 }); }
   if (u.includes('userinfo')) return R({ email: who });
+  if (u.includes('changes/startPageToken')) return R({ startPageToken: '1' });
+  if (u.includes('drive/v3/changes')) { const c = globalThis.CH || []; globalThis.CH = []; return R({ changes: c, newStartPageToken: '2' }); }
+  { const m = /drive\/v3\/files\/([A-Za-z0-9_-]+)\?fields=id,name,parents/.exec(u); if (m) return R({ SUB: { name: 'VOZU', parents: ['ROOTROOTROOT'] }, SAL: { name: 'Salary', parents: ['ROOTROOTROOT'] }, ELSE: { name: 'Family', parents: [] } }[m[1]] || {}); }
   if (u.includes('drive/v3/files')) { const q = new URL(u).searchParams.get('q'); return R({ files: q.includes("'ROOT'") ? [{ id: 'SUB', name: 'VOZU', mimeType: 'application/vnd.google-apps.folder' }] : q.includes("'SUB'") ? driveFiles : [] }); }
   if (u.includes('gmail.googleapis.com')) { mails.push(JSON.parse(o.body)); return R({ id: 'm1' }); }
   return R({}, 404); };
@@ -24,8 +27,11 @@ await call('/watch', { key, folders: [{ id: 'ROOTROOTROOT', name: 'Audits' }] })
 // fake drive keyed by ROOT: the id check needs 10+ chars, so rename in the fake
 globalThis.fetch = (f => async (u, o) => f(String(u).replace('ROOTROOTROOT', 'ROOT'), o))(globalThis.fetch);
 let r = await call('/run', { key }); ok(r.j.ok && r.j.fresh === 0 && mails.length === 0, 'first check only remembers what is there (no email)');
-driveFiles = driveFiles.concat([{ id: 'F2', name: 'orders.csv', mimeType: 'text/csv', modifiedTime: '2026-12-11T10:00:00Z' }]);
-r = await call('/run', { key }); ok(r.j.fresh === 1 && mails.length === 1, 'a new file is found and the owner gets one email');
+const CF = (id, name, par, x = {}) => ({ fileId: id, file: { id, name, mimeType: 'text/csv', modifiedTime: '2026-12-11T10:00:00Z', createdTime: new Date().toISOString(), parents: [par], ...x } });
+await call('/watch', { key, folders: [{ id: 'ROOTROOTROOT', name: 'Audits' }], never: ['SALSALSALSAL'] }); store.set('foldersNo', '["SAL"]');
+globalThis.CH = [CF('F2', 'orders.csv', 'SUB'), CF('F8', 'passport.jpg', 'ELSE'), CF('F9', 'pay.csv', 'SAL')];
+r = await call('/run', { key }); ok(r.j.fresh === 1 && mails.length === 1, 'a new file in an audit folder is found (one email); files elsewhere and in a never-read folder are left alone');
+globalThis.CH = [CF('F2', 'orders.csv', 'SUB', { modifiedTime: '2026-12-12T10:00:00Z' })]; r = await call('/run', { key }); ok(r.j.fresh === 1 && mails.length === 1, 'a file that was only edited is noted, without another email'); await call('/news', { key, clear: true }); globalThis.CH = [CF('F2', 'orders.csv', 'SUB', { modifiedTime: '2026-12-13T10:00:00Z' })]; await call('/run', { key });
 const raw = Buffer.from(mails[0].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString(); ok(raw.includes('To: owner@x.com') && raw.includes('VOZU/orders.csv'), 'email goes to the owner and names the file');
 r = await call('/run', { key }); ok(r.j.fresh === 0 && mails.length === 1, 'nothing new → no second email');
 const n = await call('/news', { key }); ok(n.j.news.length === 1 && n.j.connected && n.j.lastRun.ok, 'the tool can read what is new');
@@ -54,4 +60,14 @@ await call('/morning', { key }); const m2 = Buffer.from(mails[mails.length - 1].
 ok(m2.includes('NIGHT AUDIT on the server') && m2.includes('137 files read') && m2.includes('Bizmart UK · 2026-11: profit £987.65 · 3 mistakes'), 'morning message uses last night\'s server audit');
 globalThis.NIGHT = { ok: false, at: new Date().toISOString(), why: 'No Google Drive pass' }; await call('/morning', { key }); const m3 = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
 ok(m3.includes('NIGHT AUDIT: did not run last night – No Google Drive pass'), 'morning message says when the night audit did not run');
+// ---- the 50-request limit of the free plan: the fixed jobs always run, whatever happens in Drive ----
+{ const jobs = async (hour, setup) => { const RD = Date; const at = RD.parse(`2027-01-15T${String(hour).padStart(2, '0')}:00:10Z`); globalThis.Date = class extends RD { constructor(...a) { super(...(a.length ? a : [at])); } static now() { return at; } }; let n = 0; const f = globalThis.fetch; globalThis.fetch = (u, o) => { if (++n > 50) throw new Error('Too many subrequests by single Worker invocation'); return f(u, o); };
+    try { if (setup) setup(); const w = []; await W.scheduled({}, env, { waitUntil: p => w.push(p) }); await Promise.all(w); } finally { globalThis.fetch = f; globalThis.Date = RD; } return { n, last: JSON.parse(store.get('lastRun')) }; };
+  let passes = 0; globalThis.fetch = (f => async (u, o = {}) => { if (String(u).includes('r=night/token')) { passes++; return new Response('{}', { status: globalThis.NP || 200 }); } return f(u, o); })(globalThis.fetch);
+  const many = () => { globalThis.CH = Array.from({ length: 90 }, (_, i) => CF('X' + i, `f${i}.csv`, 'DEEP' + i)); };
+  const a1 = await jobs(20, many); ok(passes === 1 && a1.last.jobs.night.ok && a1.n <= 50, `90 changes in Drive at night: the night pass is still given (${a1.n} requests)`); ok(!a1.last.ok && /next hour/.test(a1.last.why), 'a look that did not finish says so');
+  await jobs(21); ok(passes === 1, 'the night pass is given once a night'); store.delete('nightDay'); globalThis.NP = 500; await jobs(20); globalThis.NP = 200; await jobs(21); ok(passes === 3 && store.get('nightDay') === '2027-01-15', 'a pass that failed is tried again an hour later');
+  globalThis.fetch = (f => async (u, o = {}) => { u = String(u); if (u.endsWith('r=backups')) return new Response(JSON.stringify({ backups: Array.from({ length: 30 }, (_, i) => ({ date: '2026-11-' + String(i + 1).padStart(2, '0'), sha256: 'h' + i })) })); if (u.includes('upload/drive/v3/files')) { const m = /"date":"([^"]+)","sha256":"([^"]+)"/.exec(await new Response(o.body).text()); (globalThis.UPS = globalThis.UPS || []).push({ id: 'u' + m[1], appProperties: { date: m[1], sha256: m[2] } }); return new Response('{"id":"u"}'); } if (u.includes('BKF') && u.includes('files?')) return new Response(JSON.stringify({ files: globalThis.UPS || [] })); return f(u, o); })(globalThis.fetch);
+  const b1 = await jobs(22), k1 = globalThis.UPS.length; const b2 = await jobs(23), k2 = globalThis.UPS.length; ok(b1.n <= 50 && k1 > 10 && k1 < 30 && !b1.last.jobs.backup.ok && k2 === 30 && b2.last.jobs.backup.ok, `30 backups to copy: ${k1} in the first hour, the rest in the next, none twice`);
+  const m0 = mails.length; await jobs(3, many); ok(mails.length === m0 + 1, 'the morning message goes out on a busy day too'); await jobs(4); ok(mails.length === m0 + 1, 'and only once'); }
 console.log(fails ? `${fails} FAILED` : 'ALL HELPER TESTS PASS'); process.exitCode = fails ? 1 : 0;
