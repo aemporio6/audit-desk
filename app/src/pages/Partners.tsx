@@ -21,7 +21,7 @@ export default function Partners() {
   return (
     <Page title="Partners" help="Partners" sub="Each person's share per account and month, a statement to send, and their “agreed” kept with when and how."
       extra={<SmartSelect value={me || undefined} onChange={(v: string) => setWho(v || '')} placeholder="Person" width={220} addable={false} options={people} aria-label="Person" />}>
-      {D && !people.length && <Alert type="info" showIcon message="No shares are set yet. Set each account's split (who gets what %) in the classic Accounts › Shares; the people then show here." />}
+      {D && !people.length && <Alert type="info" showIcon message="No shares are set yet. Open All accounts and press “Set who gets what”; the people then show here." />}
       {me && <>
         <Row gutter={[16, 16]} style={{ marginBottom: 16 }}>
           <Col xs={12} md={8}><Card><Statistic title={<b>Share in the months shown</b>} value={money(mine.reduce((s, l) => s + l.amt, 0))} /></Card></Col>
