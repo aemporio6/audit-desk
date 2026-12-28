@@ -26,7 +26,7 @@ const put = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stri
 export const StateBadge = ({ s, big }: { s: HState; big?: boolean }) => <span className={`hb-badge${big ? ' big' : ''}`} style={{ background: STATE[s].c }}><i aria-hidden>{STATE[s].sign}</i>{STATE[s].l}</span>;
 export function Months({ L }: { L: Strip[] }) {
   return <div className="hb-months">{L.filter(x => x.st !== 'none').slice(-13).map(x => { const s = x.st === 'wait' ? 'todo' : x.st as HState; return <Tooltip key={x.m} title={`${monthName(x.m)}: ${x.p == null ? (x.st === 'wait' ? 'some files are in, still missing: ' : 'to be audited, needs: ') + (x.need || []).join(', ') : `${STATE[s].l}, ${x.p < 0 ? 'loss' : 'profit'} ${money(x.p)}`}`}>
-    <span className={x.p == null ? 'todo' : ''} style={{ color: STATE[s].c, background: STATE[s].bg, borderColor: STATE[s].c }}>{monthName(x.m).slice(0, 3)}<i aria-hidden>{STATE[s].sign}</i></span></Tooltip>; })}</div>;
+    <span className={x.p == null ? 'todo' : ''} style={{ color: STATE[s].c, background: STATE[s].bg, borderColor: STATE[s].c }}>{monthName(x.m).slice(0, 3)}{x.m.slice(0, 4) !== String(new Date().getFullYear()) ? ` ${x.m.slice(2, 4)}` : ''}<i aria-hidden>{STATE[s].sign}</i></span></Tooltip>; })}</div>;
 }
 export function ShareBar({ r }: { r: Pick<HRow, 'shares' | 'f'> }) {
   const L = [...ROLES.map(k => ({ k: k as string, v: r.shares.roles[k], c: ROLE_C[k] })), { k: 'Business', v: r.shares.left, c: ROLE_C.Left }].filter(x => x.v), pos = L.filter(x => x.v > 0), t = pos.reduce((s, x) => s + x.v, 0) || 1;
@@ -44,7 +44,7 @@ function Tile({ r, show, on, onTick, onOpen, onSplit }: { r: HRow; show: Record<
       {r.done > 0 && show.sales && <span className="hb-two"><span><small>Sales</small>{money(r.f.sales)}</span><span><small>Orders</small>{r.f.orders.toLocaleString('en-GB')}</span></span>}
       {r.done > 0 && show.costs && <span className="hb-two"><span><small>Fees, ads, refunds</small>{money(r.f.net - r.f.sales)}</span><span><small>Cost of goods</small>{money(r.f.cost)}</span></span>}
     </button>
-    {r.done > 0 && show.shares && (r.shares.set ? <ShareBar r={r} /> : <Button block icon={<TeamOutlined />} onClick={onSplit}>Set who gets what</Button>)}
+    {r.done > 0 && show.shares && (r.shares.set ? <ShareBar r={r} /> : <Button icon={<TeamOutlined />} onClick={onSplit}>Set who gets what</Button>)}
     {show.months && r.strip.some(x => x.st !== 'none') && <Months L={r.strip} />}
     {show.missing && r.next && <p className="hb-miss"><b>{monthName(r.next.m)} needs:</b> {r.next.need.join(', ')}{r.todo.length > 1 ? ` (+ ${r.todo.length - 1} more month${r.todo.length > 2 ? 's' : ''})` : ''}</p>}
     {r.drift.length > 0 && <p className="hb-miss" style={{ color: STATE.red.c }}><b>Locked, but a file changed later:</b> {r.drift.map(monthName).join(', ')}</p>}
