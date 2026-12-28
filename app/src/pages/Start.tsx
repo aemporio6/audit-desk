@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Drawer, Empty, Grid, List, Progress, Row, Space, Steps, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, App, Button, Card, Col, Drawer, Empty, Grid, List, Progress, Row, Space, Steps, Switch, Table, Tag, Tooltip, Typography, message } from 'antd';
 import { CheckCircleFilled, CloudUploadOutlined, FolderFilled, FolderOpenOutlined, LoadingOutlined, PlayCircleOutlined, RedoOutlined, StopOutlined, WarningFilled, ClockCircleOutlined, CopyOutlined } from '@ant-design/icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { call, money, monthName, setPart, whyOf, type Ans, type DItem, type Live, type PastRun, type Place, type Plan, type Run, type RunLine, type RunRow } from '../engine/bridge';
@@ -8,6 +8,7 @@ import { useData } from '../engine/data';
 import { BrandLabel } from '../ui/Brand';
 import { ConnectButton } from '../ui/ConnBar';
 import { DriveBrowser } from '../ui/DriveBrowser';
+import { AddFolders } from '../ui/AddFolders';
 import { SmartSelect } from '../ui/SmartSelect';
 import { copyText, Page, StatusTag } from './common';
 
@@ -18,23 +19,24 @@ const LINE: Record<RunLine['st'], JSX.Element> = { wait: <ClockCircleOutlined st
 export default function Start() {
   const { c } = useConn(); const { board, reload } = useData(); const accs = useAccounts(); const nav = useNavigate(); const [q, setQ] = useSearchParams(); const phone = Grid.useBreakpoint().md === false;
   const [acct, setAcct] = useState(q.get('acct') || ''); const [month, setMonth] = useState(q.get('month') || ''); const [items, setItemsRaw] = useState<DItem[]>(basket.get); const [watch, setWatch] = useState(true);
-  const [plan, setPlan] = useState<Plan | null>(null); const [places, setPlaces] = useState<Place[]>([]); const [past, setPast] = useState<PastRun[]>([]); const [pick, setPick] = useState(false); const [tmp, setTmp] = useState<DItem[]>([]);
+  const [plan, setPlan] = useState<Plan | null>(null); const [places, setPlaces] = useState<Place[]>([]); const [past, setPast] = useState<PastRun[]>([]); const [pick, setPick] = useState(false); const [addF, setAddF] = useState(false); const [tick, setTick] = useState(0); const { modal } = App.useApp(); const [tmp, setTmp] = useState<DItem[]>([]);
   const [live, setLive] = useState<Live | null>(null); const [run, setRun] = useState<Run | null>(null); const [busy, setBusy] = useState(false);
   const mine = useRef(''); // the audit this page is waiting for (a small folder can be ready before the first look)
   const setItems = (L: DItem[]) => { setItemsRaw(L); basket.set(L); };
   const names = useMemo(() => Object.fromEntries(accs.map(a => [a.id, a])), [accs]);
-  const lists = () => { call<Place[]>('drvPlaces').then(setPlaces).catch(() => {}); call<PastRun[]>('audRuns').then(setPast).catch(() => {}); };
+  const lists = () => { call<Place[]>('drvPlaces').then(L => setPlaces(L.filter(p => p.root))).catch(() => {}); call<PastRun[]>('audRuns').then(setPast).catch(() => {}); };
   useEffect(() => { lists(); }, [run?.id]);
   useEffect(() => { if (!acct) { setPlan(null); return; } let ok = true; call<Plan | null>('audPlan', acct, month).then(p => { if (ok) setPlan(p); }).catch(() => {}); return () => { ok = false; }; }, [acct, month, run?.id, board?.at]);
   // follow a running audit – also when you come back to this page later
   useEffect(() => { let stop = false; const look = async () => { const x = await call<Live | null>('audLive').catch(() => null); if (stop) return; if (x?.st === 'run') { mine.current = x.id; setLive(x); } else if (mine.current && x?.id === mine.current) { mine.current = ''; await open(x.id); setLive(null); reload(); } else if (!mine.current) setLive(null); }; look(); const t = setInterval(look, 1200); return () => { stop = true; clearInterval(t); }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const open = async (id: string) => { const r = await call<Run | null>('audShow', id).catch(() => null); setRun(r); if (r) setQ({ run: r.id }, { replace: true }); };
   useEffect(() => { const id = q.get('run'); if (id && run?.id !== id) open(id); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const start = async (o?: { items: DItem[]; acct: string; month: string }) => { const x = o ?? { items, acct, month }; setBusy(true); try { const r = await call<Ans>('audStart', JSON.stringify({ ...x, watch })); if (!r.ok) { message.error(whyOf(r), 6); return; } setRun(null); setQ({}, { replace: true }); mine.current = r.id || ''; setLive({ id: r.id || '', st: 'run', msg: 'Starting…', n: 0, total: 0, log: [], items: x.items }); basket.set([]); } finally { setBusy(false); } };
+  const start = async (o?: { items: DItem[]; acct: string; month: string; add?: boolean }) => { const x = o ?? { items, acct, month }; setBusy(true); try { const r = await call<Ans>('audStart', JSON.stringify({ ...x, watch })); if (!r.ok && r.code === 'not_chosen') { modal.confirm({ title: 'This is not one of your audit folders', content: `${whyOf(r)} Add ${(r.items ?? []).length > 1 ? 'them' : 'it'} to your audit folders and start?`, okText: 'Add and start', cancelText: 'Leave it', onOk: () => { start({ ...x, add: true }); } }); return; }
+    if (!r.ok) { message.error(whyOf(r), 6); return; } setRun(null); setQ({}, { replace: true }); mine.current = r.id || ''; setLive({ id: r.id || '', st: 'run', msg: 'Starting…', n: 0, total: 0, log: [], items: x.items }); basket.set([]); } finally { setBusy(false); } };
   const fresh = () => { setRun(null); setItems([]); setQ({}, { replace: true }); };
   const add = (x: DItem) => setItems([...items.filter(y => y.id !== x.id), x]); const has = (id: string) => items.some(x => x.id === id);
   const off = !!c && c.web && !c.google.on; const need = plan?.need.filter(n => n.need) ?? []; const allIn = !!month && need.length > 0 && need.every(n => n.done);
-  const quick = [...(plan?.src ?? []).map(x => ({ ...x, why: 'Used last time for this account' })), ...(plan?.sug ?? []).map(x => ({ id: x.id, title: x.title, folder: true, why: `${x.n} file${x.n === 1 ? '' : 's'} of this account${x.path ? ` · ${x.path.split('/').filter(Boolean).join(' › ')}` : ''}` })), ...places.filter(p => p.pin || p.root?.on || p.n > 0).sort((a, b) => Number(b.pin) - Number(a.pin) || b.last.localeCompare(a.last)).slice(0, 8).map(p => ({ id: p.id, title: p.title, folder: p.kind !== 'file', why: p.pin ? 'On top of your folders' : 'From your folders' }))].filter((x, i, A) => A.findIndex(y => y.id === x.id) === i).slice(0, 10);
+  const quick = [...(plan?.src ?? []).map(x => ({ ...x, why: 'Used last time for this account' })), ...(plan?.sug ?? []).map(x => ({ id: x.id, title: x.title, folder: true, why: `${x.n} file${x.n === 1 ? '' : 's'} of this account${x.path ? ` · ${x.path.split('/').filter(Boolean).join(' › ')}` : ''}` })), ...places.filter(p => p.pin || p.root?.on || p.n > 0).sort((a, b) => Number(b.pin) - Number(a.pin) || b.last.localeCompare(a.last)).slice(0, 8).map(p => ({ id: p.id, title: p.title, folder: p.kind !== 'file', why: p.pin ? 'On top of your audit folders' : 'One of your audit folders' }))].filter((x, i, A) => A.findIndex(y => y.id === x.id) === i).slice(0, 10);
 
   const stage = live ? 2 : run ? 3 : items.length ? 1 : 0;
   return <Page title="Start audit" help="Start audit" sub="Choose the account and month, choose the folder in Google Drive, press Start. Everything else the tool does by itself."
@@ -59,7 +61,7 @@ export default function Start() {
           {off && <Alert type="error" showIcon style={{ marginBottom: 12 }} message="Connect Google first" action={<ConnectButton />} />}
           <Space wrap><Button size="large" type={items.length ? 'default' : 'primary'} icon={<FolderOpenOutlined />} disabled={off} onClick={() => { setTmp(items); setPick(true); }}>Choose in Google Drive</Button><Button size="large" icon={<CloudUploadOutlined />} onClick={() => nav('/import')}>From this computer or phone</Button></Space>
           {items.length > 0 && <div style={{ marginTop: 14 }} data-items>{items.map(x => <Tag key={x.id} closable onClose={e => { e.preventDefault(); setItems(items.filter(y => y.id !== x.id)); }} style={{ fontSize: 15, padding: '5px 10px', marginBottom: 6, whiteSpace: 'normal' }} color="blue">{x.folder ? <FolderFilled /> : null} {x.title}</Tag>)}</div>}
-          {quick.length > 0 && <><Typography.Paragraph strong style={{ margin: '16px 0 6px' }}>{acct ? `Likely for ${names[acct]?.name ?? 'this account'}` : 'Your folders'}</Typography.Paragraph>
+          {quick.length > 0 && <><Typography.Paragraph strong style={{ margin: '16px 0 6px' }}>{acct ? `Likely for ${names[acct]?.name ?? 'this account'}` : 'My audit folders'}</Typography.Paragraph>
             <List size="small" bordered dataSource={quick} renderItem={x => <List.Item actions={[has(x.id) ? <Tag key="c" color="blue">Chosen</Tag> : <Button key="a" size="small" onClick={() => add({ id: x.id, title: x.title, folder: x.folder })}>Choose</Button>]}><span style={{ minWidth: 0 }}><FolderFilled style={{ color: '#d99a1c' }} /> <b>{x.title}</b><div style={{ color: '#5b6877', fontSize: 14, overflowWrap: 'anywhere' }}>{x.why}</div></span></List.Item>} /></>}
           <div style={{ marginTop: 16 }}><Switch checked={watch} onChange={setWatch} aria-label="Keep reading this folder by itself" /> <span style={{ marginLeft: 6 }}>Keep reading this folder by itself after the audit</span></div>
           <Button type="primary" size="large" block style={{ marginTop: 16, height: 'auto', minHeight: 54, whiteSpace: 'normal', fontSize: 19, fontWeight: 700 }} icon={<PlayCircleOutlined />} disabled={!items.length || off || c?.ro} loading={busy} onClick={() => start()}>Start audit{acct ? ` · ${names[acct]?.name ?? ''}` : ''}{month ? ` · ${monthName(month)}` : ''}</Button>
@@ -77,9 +79,10 @@ export default function Start() {
     </Row>}
     {(live || run) && <div style={{ marginTop: 16 }}><Past list={past} onOpen={open} onAgain={r => start({ items: r.items, acct: r.acct, month: r.month })} busy={busy || off || !!live || !!c?.ro} /></div>}
 
-    <Drawer open={pick} onClose={() => setPick(false)} width={phone ? '100%' : Math.min(1080, window.innerWidth - 60)} title="Choose in Google Drive" footer={<Space wrap><Button type="primary" size="large" disabled={!tmp.length} onClick={() => { setItems(tmp); setPick(false); }}>Use {tmp.length || ''} chosen</Button><Button size="large" onClick={() => setPick(false)}>Cancel</Button><Typography.Text type="secondary">{tmp.map(x => x.title).join(', ').slice(0, 140)}</Typography.Text></Space>}>
-      {pick && <DriveBrowser sel={tmp} onSel={setTmp} />}
+    <Drawer open={pick} onClose={() => setPick(false)} width={phone ? '100%' : Math.min(1080, window.innerWidth - 60)} title="Choose in my audit folders" footer={<Space wrap><Button type="primary" size="large" disabled={!tmp.length} onClick={() => { setItems(tmp); setPick(false); }}>Use {tmp.length || ''} chosen</Button><Button size="large" onClick={() => setPick(false)}>Cancel</Button><Typography.Text type="secondary">{tmp.map(x => x.title).join(', ').slice(0, 140)}</Typography.Text></Space>}>
+      {pick && <DriveBrowser sel={tmp} onSel={setTmp} tick={tick} onAdd={() => setAddF(true)} />}
     </Drawer>
+    <AddFolders open={addF} onClose={() => setAddF(false)} onDone={() => { setTick(t => t + 1); lists(); }} />
   </Page>;
 }
 

@@ -116,11 +116,11 @@ export interface Res { ok: boolean; why?: string[] }
 
 // v3.45 — Google Drive, the connection and "Start audit"
 export interface Conn { version: string; web: boolean; viewAs: string; google: { on: boolean; email: string; until: number; keep: boolean; canKeep: boolean; mine: string }; ro: boolean; roWhy: string; drive: { busy: boolean; msg: string; n: number; total: number; err: string; last: string; lastNew: string; folders: number; bad: number; files: number; ok: boolean | null }; server: { at: string; version: number; up: boolean | null } }
-export interface Ans { ok: boolean; why?: string | string[]; code?: string; keep?: boolean; email?: string; id?: string }
+export interface Ans { items?: DItem[]; done?: string[]; skip?: string[]; n?: number; root?: unknown; ok: boolean; why?: string | string[]; code?: string; keep?: boolean; email?: string; id?: string }
 export const whyOf = (r: { why?: string | string[] }) => Array.isArray(r.why) ? r.why.join(' ') : r.why || '';
 export interface DItem { id: string; title: string; folder: boolean }
-export interface DRow extends DItem { mime: string; modified: string; size: number; owner: string; ownerMail: string; url: string; shortcut: boolean; drive: string; parent: string; state: '' | 'new' | 'read' | 'changed' | 'private' | 'skip'; use: string }
-export interface DList { ok: boolean; why?: string; code?: string; rows?: DRow[]; next?: string; part?: boolean }
+export interface DRow extends DItem { mime: string; modified: string; size: number; owner: string; ownerMail: string; url: string; shortcut: boolean; drive: string; parent: string; aud?: '' | 'yes' | 'in' | 'never'; state: '' | 'new' | 'read' | 'changed' | 'private' | 'skip'; use: string }
+export interface DList { ok: boolean; why?: string; code?: string; rows?: DRow[]; own?: string; out?: number; next?: string; part?: boolean }
 export interface Crumb { id: string; title: string }
 export interface Place { id: string; title: string; kind: 'folder' | 'drive' | 'file'; path: Crumb[]; pin: boolean; last: string; n: number; root: { on: boolean; lastRead: string; count: number; bad: boolean; lastNew: string; newTotal: number } | null }
 export interface RunLine { name: string; st: 'wait' | 'run' | 'done' | 'bad' | 'skip'; msg: string }
