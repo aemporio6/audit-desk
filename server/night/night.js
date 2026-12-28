@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Audit Desk – night audit on the server (Hostinger, Node 22).
+// Audit Desk – night audit on the server (Hostinger, Node 22). 28-12: files already read are remembered (night-files.jsonl.gz), only new and changed ones are read;
+// when the time is short the rest is read by the next 15-minute run. Before, 660 files were read from the start every night: 2.5 GB and never finished.
 // Runs the tool's OWN code (index.html) without a screen: the same Drive check and the same audit as on the phone,
 // so the night numbers are the tool's numbers. It only READS Google Drive (every write is refused here) and
 // it never saves into the tool's data – it sends a short result to the Audit Desk server, which the morning email uses.
@@ -11,14 +12,19 @@
 // note: keep the server's own time zone (UTC). Checked 17-12 on real sheets: the tool on the phone (Pakistan) and the
 // server in UTC read Excel dates the same; forcing Asia/Karachi in Node moved some dates by a day.
 if (process.env.AD_TZ) process.env.TZ = process.env.AD_TZ;
-const fs = require('fs'), path = require('path'), os = require('os');
+require('v8').setFlagsFromString('--max-old-space-size=2600'); // the server is shared with other programs
+const fs = require('fs'), path = require('path'), os = require('os'), zlib = require('zlib'), readline = require('readline');
 const { JSDOM, VirtualConsole } = require('jsdom');
 const ROOT = process.env.AD_APP_DIR || path.resolve(__dirname, '..', '..');
 const arg = k => { const i = process.argv.indexOf(k); return i > 0 ? process.argv[i + 1] : null; };
 const FAKE = arg('--fake-drive'), STATE = arg('--state'), OUT = arg('--out');
 const LOCAL = !!STATE || (!!FAKE && !process.env.AD_NIGHT_CONFIG); // test run without the server
 const T0 = Date.now(), log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
-const LIMIT_MS = +(process.env.AD_NIGHT_LIMIT_MS || 25 * 60e3);
+const LIMIT_MS = +(process.env.AD_NIGHT_LIMIT_MS || 28 * 60e3);
+
+const KEEP = process.env.AD_NIGHT_KEEP || (LOCAL ? '' : path.join(process.env.AD_NIGHT_CONFIG ? path.dirname(process.env.AD_NIGHT_CONFIG) : path.join(os.homedir(), 'audit_desk'), 'night-files.jsonl.gz')), READ_MS = +(process.env.AD_NIGHT_READ_MS || 14 * 60e3);
+async function keepLoad(each) { if (!KEEP || !fs.existsSync(KEEP)) return; try { for await (const line of readline.createInterface({ input: fs.createReadStream(KEEP).pipe(zlib.createGunzip()), crlfDelay: Infinity })) if (line) each(line); } catch (e) { log('the kept files could not be read again, all are read from Drive: ' + e.message); } }
+async function keepSave(lines) { if (!KEEP) return; const tmp = KEEP + '.new', z = zlib.createGzip({ level: 4 }), out = fs.createWriteStream(tmp, { mode: 0o600 }); z.pipe(out); const done = new Promise((ok, no) => { out.on('finish', ok); out.on('error', no); z.on('error', no); }); done.catch(() => { }); /* a full disk must not stop the audit itself */ for (const l of lines()) if (!z.write(l + '\n')) await Promise.race([new Promise(r => z.once('drain', r)), done]); z.end(); await done; fs.renameSync(tmp, KEEP); }
 
 function settings() {
   const f = process.env.AD_NIGHT_CONFIG || path.join(os.homedir(), 'audit_desk', 'night.json');
@@ -80,7 +86,8 @@ async function run() {
   for (let i = 0; i < 300 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
   await new Promise(r => setTimeout(r, 800));
   if (!ready()) throw new Error('the tool did not start: ' + errors.slice(0, 3).join(' | '));
-  const R = await w.eval(`(async (state, fake, token) => {
+  const kept = []; await keepLoad(l => kept.push(l));
+  const R = await w.eval(`(async (state, fake, token, kept, readMs) => {
     const inner = v => v && typeof v === 'object' && !Array.isArray(v) && 'data' in v && Object.keys(v).length <= 4 ? v.data : v;
     Object.keys(state || {}).forEach(k => { if (k in K) K[k] = inner(state[k]); });
     if (!K.acc) K.acc = []; K.prefs = K.prefs || {}; K.prefs.viewAs = 'Owner';
@@ -91,7 +98,15 @@ async function run() {
     DRV.mcp = { listTools: async () => ({ fileArgs: false, servers: [] }), callTool: (s, tool, i) => tool === 'search_files' ? base.callTool(s, tool, i).then(r => { const P = r && (r.structuredContent || r.payload); if (P && P.files) { const keep = P.files.filter(f => !/^image[/]|[/]pdf$/.test(f.mimeType || '')); window.__skipped = (window.__skipped || 0) + P.files.length - keep.length; P.files = keep; } return r; }) : /^(get_file_metadata|download_file_content)$/.test(tool) ? base.callTool(s, tool, i) : Promise.reject(Object.assign(new Error('night audit is read only'), { code: 'read_only' })) };
     archiveOld = async () => 0; driveArchive = async () => ''; syncPush = () => { }; srvMirror = async () => { }; helperCall = async () => null;
     invalidate();
-    await driveSync(true);
+    DB.tx = async () => undefined; // nothing has to be stored in the page: that kept every file twice in memory
+    DRV.seen = {}; let known = 0;
+    // where a file belongs depends on the list of accounts and the learned layouts: when these changed, everything is read again
+    const sig = () => JSON.stringify([READ_VER, K.acc.map(a => [a.id, a.name, a.seller, a.aliases, a.code]).sort((x, y) => String(x[0]).localeCompare(String(y[0]))), K.prefs.maps || {}]), sig0 = sig(); let same = false;
+    kept.splice(0).forEach((l, i) => { try { const o = JSON.parse(l); if (!i) { same = o.sig === sig0; return; } if (!same || !o.f || !o.f.driveId || drvNever(o.f.driveId) || o.f.parts.some(p => p.acct && p.acct !== '*' && !acctById(p.acct))) return; o.f.parts.forEach(p => { p._file = o.f; }); FILES.push(o.f); DRV.seen[o.f.driveId] = o.m; known++; } catch (e) { } }); FILES.forEach(f => f.parts.forEach(p => { try { pickUse(f, p); } catch (e) { } })); /* choices made in the tool since then */ invalidate();
+    DRV.cut = false; const late = setTimeout(() => { DRV.stop = true; }, readMs); await driveSync(true); clearTimeout(late); DRV.stop = false; const cut = !!DRV.cut;
+    const extraIds = new Set((K.prefs.nightFiles || []).map(x => x.id)); if (!cut && !DRV.err && DRV.listed) for (let i = FILES.length - 1; i >= 0; i--) { const f = FILES[i]; if (f.driveId && !DRV.listed.has(f.driveId) && !extraIds.has(f.driveId)) FILES.splice(i, 1); } invalidate();
+    window.__keep = function* () { yield JSON.stringify({ sig: sig() }); for (const f of FILES) if (f.driveId) yield JSON.stringify({ m: (DRV.seen || {})[f.driveId] || f.driveModified || '', f }, (k, v) => k === '_file' ? undefined : v); };
+    if (cut) return { cut: true, n: DRV.n, total: DRV.total, known };
     try { if (typeof ocrFromCache === 'function') window.__ocr = ocrFromCache(); } catch (e) { } // pictures / PDFs already read on a device
     // files picked one by one (not in a watched folder), from the tool's list
     let extra = 0, extraErr = 0; const have = new Set(FILES.map(f => f.driveId).filter(Boolean));
@@ -100,7 +115,7 @@ async function run() {
         if (/^image[/]|[/]pdf$/.test(meta.mimeType || '')) { window.__skipped = (window.__skipped || 0) + 1; continue; }
         const ex = GEXPORT[meta.mimeType]; if (meta.mimeType && meta.mimeType.startsWith('application/vnd.google-apps.') && !ex) continue;
         const r = await DRV.mcp.callTool(GD, 'download_file_content', ex ? { fileId: it.id, exportMimeType: ex[0] } : { fileId: it.id }); const b64 = findB64(pay(r)) || findB64(r); if (!b64) { extraErr++; continue; }
-        const res = await intake(new File([b64ToBytes(b64)], it.name, { type: (ex && ex[0]) || meta.mimeType || '' }), it.hint || {}, it.path || ''); if (res && res.rec) { res.rec.driveId = it.id; extra++; have.add(it.id); }
+        const res = await intake(new File([b64ToBytes(b64)], it.name, { type: (ex && ex[0]) || meta.mimeType || '' }), it.hint || {}, it.path || ''); if (res && res.rec) { res.rec.driveId = it.id; if (DRV.seen) DRV.seen[it.id] = meta.modifiedTime; extra++; have.add(it.id); }
       } catch (e) { extraErr++; logErr(e, 'drive file ' + it.name); } }
     // the accounts and months you chose by hand
     const byId = new Map((K.prefs.nightFiles || []).map(x => [x.id, x])); let picks = 0;
@@ -114,8 +129,10 @@ async function run() {
     });
     let F = []; try { F = fraudChecks().map(f => ({ s: f.s, t: f.t, id: f.id, where: f.list.map(x => x.acct + ' ' + x.month).slice(0, 4), money: f.money || 0 })); } catch (e) { }
     const parts = activeParts(), unplaced = parts.filter(p => p.waiting || (!p.acct && ['ebay_txn', 'ebay_orders', 'mkt_orders', 'market_sales', 'va_sheet'].includes(p.kind))).length;
-    return { fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, picked: window.__extra || null, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
-  })`)(job.state, !!FAKE, job.token);
+    return { known, accList: fake ? K.acc : undefined, fileList: FILES.map(f => ({ name: f.name, parts: f.parts.map(p => [p.kind, p.acct || '', p.month || '', p.count || (p.rows || p.lines || p.orders || []).length, p.label || ''].join(':')) })), files: FILES.length, images: window.__skipped || 0, picked: window.__extra || null, unplaced, rows, checks: F, toolErrors: K.errors.slice(0, 10).map(e => (e.where || '') + ': ' + String(e.m).split('\\n')[0].slice(0, 200)), board: (typeof morningBoard === 'function' ? morningBoard() : []) };
+  })`)(job.state, !!FAKE, job.token, kept, READ_MS);
+  try { await keepSave(w.__keep); } catch (e) { log('could not keep the files for the next run: ' + e.message); }
+  if (R.cut) { log(`${R.known} files known, ${R.n - 1} of ${R.total} new ones read; the next run goes on from here`); if (OUT) fs.writeFileSync(OUT, JSON.stringify(R)); w.close(); return R; }
   const latest = {}; R.rows.forEach(r => { const a = r.k.split('|')[0]; if (!latest[a] || latest[a].month < r.month) latest[a] = r; });
   const res = Object.assign({ ok: true, at: new Date().toISOString(), seconds: Math.round((Date.now() - T0) / 1000), app: w.eval('APPV'), accounts: Object.keys(latest).length,
     mistakes: R.rows.reduce((t, r) => t + r.bad, 0), latest: Object.values(latest).sort((x, y) => x.acct.localeCompare(y.acct)), ledgerAllOk: R.rows.every(r => r.ledgerOk !== false) }, R, { pageErrors: errors.slice(0, 10) });
@@ -127,7 +144,7 @@ async function run() {
 }
 module.exports = { run };
 if (require.main === module) {
-  const stop = setTimeout(() => { console.error('night audit: stopped after the time limit'); process.exit(2); }, LIMIT_MS); stop.unref();
+  const stop = setTimeout(async () => { console.error('night audit: stopped after the time limit'); try { if (!LOCAL) await api(settings(), '/night/result', { method: 'POST', body: JSON.stringify({ ok: false, at: new Date().toISOString(), why: `it was not finished after ${Math.round(LIMIT_MS / 60e3)} minutes` }) }); } catch (x) { } process.exit(2); }, LIMIT_MS); stop.unref();
   if (FAKE) globalThis.__fakeDriveDir = FAKE;
   // one run at a time (the 15-minute job may start while a run is still going)
   const LOCK = path.join(os.homedir(), 'audit_desk', 'night.running');

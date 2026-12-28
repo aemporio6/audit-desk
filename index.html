@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.46.1";
+const APPV = "3.46.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -588,7 +588,9 @@ function describe(rec) {
 }
 // accounts fixed from the original folder: files from anywhere else (old Drive links, e-mail links) are kept but not used
 const outsideFixed = f => { const P = K.prefs || {}; if (!P.fixedAcc || !f.driveId || f.handUp) return false; /* files added by hand always count */ if ((P.driveRoots || []).some(r => r.id === f.driveId)) return false; /* a file shared by link counts */ const R = (P.driveRoots || []).filter(r => r.ro).map(r => r.title || r.name).filter(Boolean); if (!R.length) return false; const p = String(f.path || ''); if (R.some(n => p === n || p.startsWith(n + '/'))) return false; return !f.parts.some(q => (q.acct && q.acct !== '*' && acctById(q.acct)) || ['ae_orders', 'ae_refunds', 'statement', 'stmt_image', 'ebay_txn', 'ebay_orders'].includes(q.kind)); };
-const activeParts = kind => FILES.filter(f => f.status !== 'ignored' && !outsideFixed(f)).flatMap(f => f.parts.map(p => Object.assign(p, { _file: f }))).filter(p => (!kind || p.kind === kind) && !p.ignored);
+const partsNow = kind => FILES.filter(f => f.status !== 'ignored' && !outsideFixed(f)).flatMap(f => f.parts.map(p => Object.assign(p, { _file: f }))).filter(p => (!kind || p.kind === kind) && !p.ignored);
+// while one answer is being made (see FRM at the end) the list is made once and handed out as a copy
+const activeParts = kind => { const M = activeParts.memo; if (!M) return partsNow(kind); if (!M.has('')) { const L = partsNow(), by = new Map([['', L]]); L.forEach(p => { const x = by.get(p.kind); if (x) x.push(p); else by.set(p.kind, [p]); }); by.forEach((v, k) => M.set(k, v)); } return (M.get(kind || '') || []).slice(); };
 
 // ---------- audits ----------
 const CACHE = new Map();
@@ -1787,7 +1789,7 @@ async function driveSync(manual) {
     if (DRV.ws) found.forEach(f => { const o = wsOld(f); if (o && seen[f.id] === f.modifiedTime) { WS.ids.add(o.id); wsLog(o.name, 'done', 'Read before – shown here', o); } });
     const todo = found.filter(f => !/^~\$/.test(f.title) && (seen[f.id] !== f.modifiedTime || (DRV.ws && !wsOld(f))));
     if (DRV.ws) todo.forEach(f => wsLog(f.title, 'wait', 'Waiting'));
-    DRV.total = todo.length; DRV.n = 0;
+    DRV.total = todo.length; DRV.n = 0; DRV.listed = new Set(found.map(f => f.id));
     for (const f of todo) {
       if (DRV.stop) { DRV.cut = true; break; } // asked to stop (for example: starting again from the original folder)
       DRV.n++; DRV.msg = `Reading ${DRV.n} of ${todo.length}: ${f.title}`; if (DRV.ws) wsLog(f.title, 'run', 'Downloading and reading…'); $$('.drvmsg').forEach(n => n.textContent = DRV.msg); const bar = $('#drvbar'); if (bar) bar.style.width = Math.round(100 * DRV.n / todo.length) + '%';
@@ -6550,11 +6552,11 @@ const FRM = { n: 0, m: new Map(), off: false };
   guessAcct = once('acct', guessAcct, t => String(t));
   stmtByFolder = once('stmt', stmtByFolder, (a, m) => a + '|' + m);
   anomalies = once('anom', anomalies, a => a.id + '|' + !!S.showOld + '|' + !!reviewModel._all, x => { const r = {}; for (const k in x) r[k] = x[k].map(f => Object.assign({}, f)); return r; });
-  const _iv = invalidate; invalidate = function () { FRM.m.clear(); return _iv.apply(this, arguments); };
-  const answer = f => function () { if (!FRM.n) FRM.m.clear(); FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) FRM.m.clear(); } };
+  const _iv = invalidate; invalidate = function () { FRM.m.clear(); if (activeParts.memo) activeParts.memo = new Map(); return _iv.apply(this, arguments); };
+  const answer = f => function () { if (!FRM.n) { FRM.m.clear(); activeParts.memo = FRM.off ? null : new Map(); } FRM.n++; try { return f.apply(this, arguments); } finally { if (!--FRM.n) { FRM.m.clear(); activeParts.memo = null; } } };
   ['board', 'group', 'checks', 'checklist', 'preLock', 'bank'].forEach(n => { const f = window.AD_API[n]; if (typeof f !== 'function' || f.constructor.name === 'AsyncFunction') return; window.AD_API[n] = answer(f); });
   missingFiles = answer(missingFiles); controlModel = answer(controlModel);
   /* behind the new screens this page is only the engine and nobody sees it: drawing the classic pages there stopped everything for 10 s, twice per Drive check (live 28-12) */
-  const HIDDEN = IS_WEB && /[?&]engine=/.test(location.search), draw = answer(render); render = function () { if (!HIDDEN) return draw.apply(this, arguments); }; }
+  const HIDDEN = (IS_WEB && /[?&]engine=/.test(location.search)) || (typeof AD_NIGHT !== 'undefined' && AD_NIGHT), draw = answer(render); render = function () { if (!HIDDEN) return draw.apply(this, arguments); }; }
 </script>
 </body></html>
