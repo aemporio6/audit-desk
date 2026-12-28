@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.46.4";
+const APPV = "3.46.5";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1640,7 +1640,9 @@ async function gwFetch(url, opt = {}) {
   let r = await go();
   if (r.status === 401 && typeof gwSilent === 'function') { GW.token = null; try { localStorage.removeItem('ad-gtok'); } catch (e) { } if (await gwSilent()) r = await go(); }
   if (r.status === 401) { GW.token = null; try { localStorage.removeItem('ad-gtok'); } catch (e) { } GW.need = true; shell(); throw Object.assign(new Error('Google sign-in expired'), { code: 'needs_reauth' }); }
-  if (!r.ok) { const t = await r.text().catch(() => ''); throw Object.assign(new Error(`Google Drive ${r.status}: ${t.slice(0, 200)}`), { code: r.status >= 500 ? 'server_unavailable' : 'tool_error' }); }
+  // v3.46.5: “too many questions, come back later” is not “no access” (28-12: 12 good folders were shown as closed after the computer woke up). Wait a little and ask again
+  let t = '', soon = false; for (let i = 0; !r.ok; i++) { t = await r.text().catch(() => ''); soon = r.status === 429 || r.status >= 500 || (r.status === 403 && /rate ?limit|quota|backend/i.test(t)); if (!soon || i >= 4 || (opt.method && opt.method !== 'GET')) break; await new Promise(z => setTimeout(z, (window.AD_WAIT || 1000) * 2 ** i + Math.random() * 300)); if (!gwOk() && typeof gwSilent === 'function') await gwSilent(); r = await go(); }
+  if (!r.ok) throw Object.assign(new Error(`Google Drive ${r.status}: ${t.slice(0, 200)}`), { code: soon ? 'server_unavailable' : 'tool_error' });
   return r;
 }
 const DAPI = 'https://www.googleapis.com/drive/v3/files';

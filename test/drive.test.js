@@ -22,7 +22,7 @@ add(mk(id('shortcut', 1), 'Extra papers', SC, [SHOP], { shortcutDetails: { targe
 add(mk(id('loop', 1), 'Back to shop', SC, [EXTRA], { shortcutDetails: { targetId: SHOP, targetMimeType: FO } })); // a shortcut in a circle must not hang it
 add(mk(id('private', 1), 'Bank card and login password.csv', 'text/csv', [SHOP], { body: Buffer.from('card,pin\n1,2') }));
 add(mk(id('form', 1), 'Survey', 'application/vnd.google-apps.form', [SHOP]));
-const seen = []; let who = 'owner@example.com', deny = false, down = false, n = 0, changes = []; const J = (r, o, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
+const seen = []; let busyG = 0, who = 'owner@example.com', deny = false, down = false, n = 0, changes = []; const J = (r, o, s = 200) => r.fulfill({ status: s, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(o) });
 const pub = f => { const o = Object.assign({}, f); delete o.body; delete o.shared; o.webViewLink = 'https://drive.google.com/file/d/' + f.id + '/view'; return o; };
 async function google(route) { const q = route.request(), u = new URL(q.url()), m = q.method();
   if (m === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
@@ -30,7 +30,7 @@ async function google(route) { const q = route.request(), u = new URL(q.url()), 
   if (u.host === 'accounts.google.com') return route.fulfill({ status: 200, contentType: 'text/javascript', body: `window.google={accounts:{oauth2:{initCodeClient:o=>({requestCode(){setTimeout(()=>window.__closed?o.error_callback({type:'popup_closed'}):o.callback({code:'CODE'}),50)}}),initTokenClient:o=>({requestAccessToken(){setTimeout(()=>o.callback({access_token:'short',expires_in:3600}),50)}})}}};` });
   if (/workers\.dev$/.test(u.host)) { seen.push('helper ' + u.pathname); if (down) return route.abort(); if (u.pathname === '/exchange') return J(route, { access_token: 'tok-' + who, expires_in: 3600, refresh_token: 'rt1', helper_key: 'hk1' }); if (u.pathname === '/refresh') return J(route, { access_token: 'tok-' + who, expires_in: 3600 }); if (u.pathname === '/news') return J(route, { connected: true, server: true, lastRun: { at: new Date().toISOString(), ok: true, folders: 2, fresh: 1 }, lastMail: null, bkSync: null }); return J(route, { ok: true }); }
   if (u.host !== 'www.googleapis.com') return route.abort();
-  const auth = q.headers()['authorization'] || ''; if (deny || !auth) return J(route, { error: 'x' }, 401);
+  const auth = q.headers()['authorization'] || ''; if (busyG > 0 && m === 'GET' && /drive\/v3\/files/.test(u.pathname)) { busyG--; return J(route, { error: { errors: [{ reason: 'userRateLimitExceeded' }], message: 'User Rate Limit Exceeded' } }, 403); } if (deny || !auth) return J(route, { error: 'x' }, 401);
   const p = u.pathname.replace('/drive/v3/', '').replace('/upload', ''); seen.push(`${m} ${p}${u.searchParams.get('alt') ? ' media' : ''}`);
   if (p === 'about') return J(route, { user: { emailAddress: auth.includes('tok-') ? auth.split('tok-')[1] : 'owner@example.com' } });
   if (p === 'drives') return J(route, { drives: [{ id: DRIVE, name: 'Team Drive' }] }); if (/^drives\//.test(p)) return J(route, { name: 'Team Drive' });
@@ -119,6 +119,9 @@ srv.listen(0, async () => { const base = `http://127.0.0.1:${srv.address().port}
     ok(!(await api('audStart', JSON.stringify({ items: [{ id: SAL, title: 'Team salary', folder: true }], add: true }))).ok, 'a “never read” folder cannot be started, even with “add and start”');
     // one folder inside an audit folder: no second entry, the full path is kept
     { const s4 = await api('audStart', JSON.stringify({ items: [{ id: EXTRA, title: 'Extra papers', folder: true }], add: true, watch: true })); await E(async () => { for (let i = 0; i < 300 && AUD.run; i++) await new Promise(r => setTimeout(r, 100)); }); ok(s4.ok, 'a folder can be added and started in one go'); await api('drvDrop', EXTRA, false); }
+    // Google says “too many questions”: wait and ask again; never shown as “no access”
+    await E(() => { window.AD_WAIT = 20; }); busyG = 3; await E(async () => { DCH.full = 0; await driveSync(true); }); ok(busyG === 0 && !(await api('conn')).drive.bad && !(await api('conn')).drive.err, 'Google is busy for a moment: asked again, nothing is reported as closed');
+    busyG = 99; await E(async () => { DCH.full = 0; await driveSync(true); }); const bz = (await api('conn')).drive; busyG = 0; ok(!bz.bad && bz.err === 'server_unavailable' && await many() === gold.length, 'busy for longer: the check says it did not finish, no folder is called closed, files stay'); await E(async () => { DCH.full = 0; await driveSync(true); }); ok(!(await api('conn')).drive.err, 'and the next check is fine again');
     // folder taken away by its owner: said, files kept
     const keep = F[SHOP]; delete F[SHOP]; await E(async () => { DCH.full = 0; await driveSync(true); }); ok(await E(() => FILES.filter(f => !f._hist).length) === gold.length, 'a folder that cannot be opened any more removes nothing'); F[SHOP] = keep; await E(async () => { DCH.full = 0; await driveSync(true); }); ok(!(await api('conn')).drive.bad, 'and is well again when access is back');
     // stop in the middle
