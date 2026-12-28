@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.45.3";
+const APPV = "3.46.0";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1740,6 +1740,7 @@ async function walkDrive(id, path, acc, depth, been) {
   if (depth > 6) return; been = been || new Set(); if (been.has(id)) return; been.add(id); // a folder reached twice (shortcut) is read once
   const kids = await listChildren(id);
   for (let f of kids) {
+    if (drvNever(f.id) || drvNever(f.target)) continue; /* v3.46.0: a folder or file set to “never read” */
     if (f.mimeType === 'application/vnd.google-apps.shortcut' && f.target) { // v3.45.0: a shortcut leads to the real file or folder (before, it was silently left out)
       if (f.targetMime === 'application/vnd.google-apps.folder') { await walkDrive(f.target, path + '/' + f.title, acc, depth + 1, been); continue; }
       let t = null; try { t = pay(await gcall('get_file_metadata', { fileId: f.target, excludeContentSnippets: true })); } catch (e) { if (e && e.code !== 'tool_error') throw e; } if (!t || !t.id) continue; f = Object.assign({}, t, { title: t.title || f.title }); }
@@ -1750,6 +1751,10 @@ async function walkDrive(id, path, acc, depth, been) {
 const GEXPORT_ = { 'application/vnd.google-apps.spreadsheet': ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.xlsx'], 'application/vnd.google-apps.document': ['text/plain', '.txt'] };
 const GEXPORT = new Proxy({}, { get: (t, k) => GEXPORT_[k] ? GEXPORT_[k].slice() : undefined });
 // files of a folder that is switched off are not looked for, so they are never counted as "removed from Drive"
+const drvNever = id => !!id && !!K.prefs && Array.isArray(K.prefs.drvNo) && K.prefs.drvNo.some(x => x.id === id && x.on !== false);
+const underPath = (f, t) => { const p = String(f.path || ''); return !!t && (p === t || p.startsWith(t + '/')); };
+// only files of a folder that is really being read can be missed there; files of a folder you took off the list or blocked stay in the audit
+const inActive = f => roots().some(r => !r.off && !drvNever(r.id) && underPath(f, r.title || r.name || '')) && !(K.prefs.drvNo || []).some(x => x.on !== false && (f.driveId === x.id || f.driveParent === x.id || underPath(f, x.path)));
 const offPath = f => roots().some(r => { if (!r.off) return false; const t = r.title || r.name || ''; const p = String(f.path || ''); return !!t && (p === t || p.startsWith(t + '/')); });
 async function driveSync(manual) {
   if (RO.on) return;
@@ -1760,19 +1765,19 @@ async function driveSync(manual) {
   const seen = DRV.seen;
   let found = [], newOnes = 0; const out = [];
   try {
-    for (const r of roots().filter(r => (DRV.only ? r.id === DRV.only : !r.off) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
+    for (const r of roots().filter(r => !drvNever(r.id) && (DRV.only ? r.id === DRV.only : !r.off) && (!(K.prefs && K.prefs.fixedAcc) || r.ro || r.fromLink || r.isFolder === false))) { /* a file shared by link is always read */ // accounts fixed from the original folder: only view-only folders are read
       // a root can be a folder or a single file (for example a Google Sheet)
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: r.id, excludeContentSnippets: true })); } catch (e) { if (e && (e.code === 'tool_error')) { r.bad = true; continue; } throw e; }
       const n0 = found.length;
-      if (meta && meta.mimeType === 'application/vnd.google-apps.folder') await walkDrive(r.id, meta.title || r.name, found, 0);
-      else if (meta && meta.id) found.push(Object.assign({ path: '' }, meta));
+      if (meta && meta.mimeType === 'application/vnd.google-apps.folder') await walkDrive(r.id, (r.base ? r.base + '/' : '') + (meta.title || r.name), found, 0);
+      else if (meta && meta.id) found.push(Object.assign({ path: r.base || '' }, meta));
       if (r.skip) { let rx = null; try { rx = new RegExp(r.skip, 'i'); } catch (e) { } if (rx) { const keep = found.slice(n0).filter(f => !rx.test((f.path || '') + '/' + (f.title || ''))); found.splice(n0, found.length - n0, ...keep); } }
       { const keep = found.slice(n0).filter(f => !(typeof PRIV_NAME !== 'undefined' && PRIV_NAME.test(f.title || ''))); found.splice(n0, found.length - n0, ...keep); } // private files (logins, card / bank details) are not read
       for (let i = n0; i < found.length; i++) found[i]._root = r;
       r.lastRead = new Date().toISOString(); r.count = found.length - n0; r.bad = false; if (meta && meta.title) r.title = meta.title; r.isFolder = !!(meta && meta.mimeType === 'application/vnd.google-apps.folder');
     }
     // whole Drive: audit files anywhere (spreadsheets / reports of the last 60 days, screenshots and statements by name)
-    if ((K.prefs.driveScope || 'some') === 'all' && !DRV.only) {
+    if ((K.prefs.driveScope || 'some') === 'all' && !DRV.only && K.prefs.drvOnly === false) { /* v3.46.0: only the audit folders are read */
       const since = new Date(Date.now() - 60 * 864e5).toISOString(); const have = new Set(found.map(f => f.id));
       const qs = [`modifiedTime > '${since}' and (mimeType = 'text/csv' or mimeType contains 'spreadsheet' or mimeType contains 'excel')`, `modifiedTime > '${since}' and (mimeType contains 'image/' or mimeType = 'application/pdf') and (title contains 'creenshot' or title contains 'eller' or title contains 'tatement' or title contains 'Wise' or title contains 'ank' or title contains 'ebay' or title contains 'eBay' or title contains 'Payout')`];
       for (const q of qs) { let tok = null, g = 0; do { const r = pay(await gcall('search_files', Object.assign({ query: q, pageSize: 200, excludeContentSnippets: true }, tok ? { pageToken: tok } : {}))); (r && r.files || []).forEach(f => { if (!have.has(f.id) && !/^Audit Desk data/.test(f.title)) { have.add(f.id); found.push(Object.assign({ path: '', _wide: true }, f)); } }); tok = r && (r.nextPageToken || r.next_page_token); } while (tok && ++g < 5); }
@@ -1807,7 +1812,7 @@ async function driveSync(manual) {
       } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
-    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f)); /* a file that is itself a link root is never removed */
+    if (!roots().some(r => r.bad) && !DRV.only) { const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f) && inActive(f)); /* a file that is itself a link root is never removed */
       /* v3.43.1 — SAFETY: a file is only taken out after Drive has not listed it on 3 checks over at least 2 days, and never more than 10 files (or 5 %) at once.
          Seen live 19-12: one incomplete Drive listing removed 595 of 728 files in one go. */
       const now = Date.now(), miss = K.prefs.driveMiss = K.prefs.driveMiss || {}; found.forEach(f => { delete miss[f.id]; });
@@ -1866,6 +1871,7 @@ Object.assign(ACT, {
 
 // a file is still missing for an account: look in the whole Drive by itself, bring candidates in, ask only to confirm
 async function driveHunt(seen) {
+  if (K.prefs.drvOnly !== false) return []; /* v3.46.0: it used to fetch files from anywhere in the Drive (54 came in that way). Now it only suggests: drvSuggest */
   const lm = AD.addMonths(thisMonth(), -1); const need = [];
   K.acc.forEach(a => { const ms = new Set([lm]); activeParts().forEach(p => { if (p.acct === a.id && p.month) ms.add(p.month); }); ms.forEach(m => { if (m >= thisMonth() || K.locks[a.id + '|' + m]) return; const g = steps(a.id, m); g.S.filter(s => !s.done && s.need && s.kind).forEach(s => need.push({ a, m, s })); }); });
   if (!need.length) return [];
@@ -4417,10 +4423,10 @@ async function helperCall(path, body) { if (!WK.url || !HK()) return null; try {
 const HELPER = { state: null };
 async function helperSync(force) {
   if (!WK.url || !HK()) return;
-  const fromLinks = (K.prefs.watch || []).filter(w => !w.off).map(w => ({ id: driveId(w.l), name: w.name || '' })), fromRoots = (typeof roots === 'function' ? roots() : []).map(r => ({ id: r.id, name: r.name || '' }));
+  const fromLinks = (K.prefs.watch || []).filter(w => !w.off).map(w => ({ id: driveId(w.l), name: w.name || '' })), fromRoots = (typeof roots === 'function' ? roots() : []).filter(r => !r.off && !drvNever(r.id)).map(r => ({ id: r.id, name: r.name || '' }));
   const folders = [...fromRoots, ...fromLinks].filter((x, i, A) => x.id && A.findIndex(y => y.id === x.id) === i);
-  const sig = JSON.stringify(folders);
-  if (force || sig !== (K.prefs.helperSig || '')) { const r = await helperCall('/watch', { folders }); if (r && r.ok) { K.prefs.helperSig = sig; save('prefs'); } }
+  const never = (K.prefs.drvNo || []).filter(x => x.on !== false).map(x => x.id); const sig = JSON.stringify([folders, never]);
+  if (force || sig !== (K.prefs.helperSig || '')) { const r = await helperCall('/watch', { folders, never }); if (r && r.ok) { K.prefs.helperSig = sig; save('prefs'); } }
   try { const M = missingFiles(); const C = controlModel(); await helperCall('/status', { month: M[0] ? MLL(M[0].m) : '', missing: M.map(x => ({ acct: x.a.name, need: x.need })), text: missingText(M), summary: `${C.T.bad} mistakes, ${C.T.warn} to check, ${fmt(C.T.risk)} not proven yet` }); } catch (e) { }
   const n = await helperCall('/news', {}); HELPER.state = n;
   if (n && n.news && n.news.length) { const got = await watchRun(true); await helperCall('/news', { clear: true }); if (!got) toast(`The helper saw ${n.news.length} changed file${n.news.length > 1 ? 's' : ''} in Drive; nothing new to audit.`); }
@@ -6041,6 +6047,7 @@ Object.assign(window.AD_API, {
     if (typeof IS_WEB !== 'undefined' && IS_WEB && typeof gwOk === 'function' && !gwOk()) return JSON.stringify({ needSignIn: true, out });
     if (typeof DRV === 'undefined' || !DRV.mcp) return JSON.stringify({ needSignIn: true, out });
     for (const l of links) { const id = driveId(l); if (!id) { out.push({ what: l.slice(0, 60), err: 'Not a Google Drive link. For Dropbox, OneDrive or WeTransfer: download the file and drop it here.' }); continue; }
+      if (drvNever(id)) { out.push({ what: l.slice(0, 60), err: 'You set this one to “never read”. Take that off on the Google Drive page first.' }); continue; }
       let meta = null; try { meta = pay(await gcall('get_file_metadata', { fileId: id, excludeContentSnippets: true })); } catch (e) { }
       if (!meta || !meta.id) { out.push({ what: l.slice(0, 60), err: `No access yet. Ask the sender to share it with ${GW.email || 'your Google account'}.` }); continue; }
       let r = roots().find(x => x.id === id); if (!r) { r = { id, name: meta.title || 'Drive link', ro: true }; roots().push(r); } r.name = meta.title || r.name; r.fromLink = true; r.ro = true; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== r.id); // links are read only: nothing is put in or moved r.added = r.added || new Date().toISOString(); r.bad = false;
@@ -6404,7 +6411,7 @@ function drvRow(f) { const sc = f.shortcutDetails, id = (sc && sc.targetId) || f
   return { id, title: f.name || '(no name)', folder, mime, modified: f.modifiedTime || '', size: +f.size || 0, owner: f.ownedByMe ? 'me' : ((f.owners || [])[0] || {}).displayName || '', ownerMail: ((f.owners || [])[0] || {}).emailAddress || '', url: f.webViewLink || '', shortcut: !!sc, drive: f.driveId || '', parent: (f.parents || [])[0] || '', state: folder ? '' : drvState(id, f.name, mime, sc ? '' : f.modifiedTime), use: folder ? '' : drvUse(id) }; }
 const dq = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 async function drvAsk(q, page, order) { const u = new URL(DAPI); u.searchParams.set('q', q + ' and trashed = false'); u.searchParams.set('pageSize', '200'); u.searchParams.set('fields', `nextPageToken,incompleteSearch,files(${DF})`); u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true'); if (/ in parents|name contains/.test(q)) u.searchParams.set('corpora', 'allDrives'); if (order) u.searchParams.set('orderBy', order); if (page) u.searchParams.set('pageToken', page);
-  const j = await (await gwFetch(u)).json(); return { rows: (j.files || []).map(drvRow), next: j.nextPageToken || '', part: !!j.incompleteSearch }; }
+  const j = await (await gwFetch(u)).json(); (j.files || []).forEach(f => { if ((f.parents || [])[0]) CHN[f.id] = { n: f.name, p: f.parents[0], at: Date.now() }; }); return { rows: (j.files || []).map(drvRow), next: j.nextPageToken || '', part: !!j.incompleteSearch }; }
 const drvErr = e => ({ ok: false, code: (e && e.code) || 'error', why: e && e.code === 'needs_reauth' ? 'Google is not connected.' : /404|notFound/i.test(String(e && e.message)) ? `This folder is not there any more, or it is not shared with ${GW.email || 'your Google account'}.` : navigator.onLine === false ? 'No internet connection.' : 'Google Drive did not answer. Try again.' });
 // folders and drives you opened: remembered for ever, on every device
 function places() { const P = K.prefs; if (!Array.isArray(P.places)) P.places = []; return P.places; }
@@ -6419,24 +6426,58 @@ Object.assign(window.AD_API, {
   disconnect: () => { try { ['ad-rt', 'ad-gtok'].forEach(k => localStorage.removeItem(k)); } catch (e) { } GW.token = null; GW.exp = 0; return jx({ ok: true }); },
   takeOver: async () => { if (!RO.on) return jx({ ok: true }); if (RO.why === 'files') return jx({ ok: false, why: ['The saved files could not be opened. Close other programs and reload.'] }); if (!RO.ch) return jx({ ok: false, why: ['This browser cannot do it. Close the other tab.'] }); RO.ch.postMessage({ t: 'take' }); return jx({ ok: true }); },
   checkNow: async () => { if (RO.on) return jx({ ok: false, why: ['Work in this tab first'] }); if (!gwOk() && !(await gwSilent())) return jx({ ok: false, code: 'needs_reauth', why: ['Google is not connected'] }); if (!DRV.mcp) DRV.mcp = GDRIVE; if (!DRV.busy) driveSync(true).catch(e => logErr(e, 'check now')); return jx({ ok: true }); },
-  drvList: async (kind, id, page, order) => { try { if (kind === 'drives') { const j = await (await gwFetch(D3 + 'drives?pageSize=100')).json(); return jx({ ok: true, rows: (j.drives || []).map(d => ({ id: d.id, title: d.name, folder: true, mime: GFOLDER, modified: '', size: 0, owner: 'shared drive', ownerMail: '', url: '', shortcut: false, drive: d.id, parent: '', state: '', use: '' })), next: '' }); }
-      const q = kind === 'shared' ? 'sharedWithMe = true' : `'${dq(kind === 'mine' ? 'root' : id)}' in parents`; return jx(Object.assign({ ok: true }, await drvAsk(q, page, order || 'folder,name_natural'))); } catch (e) { return jx(drvErr(e)); } },
-  drvFind: async (text, page) => { try { const w = String(text || '').trim().split(/\s+/).filter(Boolean).slice(0, 6); if (!w.length) return jx({ ok: true, rows: [], next: '' }); const r = await drvAsk(w.map(x => `name contains '${dq(x)}'`).join(' and '), page); r.rows.sort((a, b) => Number(b.folder) - Number(a.folder)); return jx(Object.assign({ ok: true }, r)); } catch (e) { return jx(drvErr(e)); } },
+  drvList: async (kind, id, page, order) => { try { if (kind === 'drives') { const j = await (await gwFetch(D3 + 'drives?pageSize=100')).json(); return jx({ ok: true, rows: (j.drives || []).map(d => ({ id: d.id, title: d.name, folder: true, mime: GFOLDER, modified: '', size: 0, owner: 'shared drive', ownerMail: '', url: '', shortcut: false, drive: d.id, parent: '', state: '', use: '', aud: drvNever(d.id) ? 'never' : drvIsRoot(d.id) ? 'yes' : '' })), next: '' }); }
+      const q = kind === 'shared' ? 'sharedWithMe = true' : `'${dq(kind === 'mine' ? 'root' : id)}' in parents`; const L = await drvAsk(q, page, order || 'folder,name_natural'); const own = kind === 'folder' ? drvKind(await drvChain(id)) : ''; L.rows.forEach(x => { x.aud = own === 'never' || drvNever(x.id) ? 'never' : drvIsRoot(x.id) ? 'yes' : own ? 'in' : ''; }); return jx(Object.assign({ ok: true, own }, L)); } catch (e) { return jx(drvErr(e)); } },
+  drvFind: async (text, page, only) => { try { const w = String(text || '').trim().split(/\s+/).filter(Boolean).slice(0, 6); if (!w.length) return jx({ ok: true, rows: [], next: '' }); const r = await drvAsk(w.map(x => `name contains '${dq(x)}'`).join(' and '), page); for (const x of r.rows) x.aud = drvKind(await drvChain(x.id)); let out = 0; if (only) { out = r.rows.filter(x => !x.aud || x.aud === 'never').length; r.rows = r.rows.filter(x => x.aud && x.aud !== 'never'); } r.rows.sort((a, b) => Number(b.folder) - Number(a.folder)); return jx(Object.assign({ ok: true, out }, r)); } catch (e) { return jx(drvErr(e)); } },
   // where is this folder? (used for a pasted link and for a search hit)
   drvPath: async id => { try { const did = driveId(id) || id, path = []; let cur = did, me = null;
       const get = async x => { try { return await (await gwFetch(`${DAPI}/${encodeURIComponent(x)}?fields=${encodeURIComponent(DF)}&supportsAllDrives=true`)).json(); } catch (e) { if (e && e.code === 'needs_reauth') throw e; return null; } };
       for (let i = 0; i < 10 && cur; i++) { const f = await get(cur); if (!f || !f.id) break; if (!me && f.shortcutDetails && f.shortcutDetails.targetId) { cur = f.shortcutDetails.targetId; continue; } if (!me) me = drvRow(f);
         let nm = f.name; if (f.driveId && f.driveId === f.id) { try { nm = (await (await gwFetch(`${D3}drives/${f.id}?fields=name`)).json()).name || nm; } catch (e) { } } path.unshift({ id: f.id, title: nm }); cur = (f.parents || [])[0] || ''; }
-      return jx({ ok: !!me, me, path, why: me ? '' : `Not found, or not shared with ${GW.email || 'your Google account'}.` }); } catch (e) { return jx(drvErr(e)); } },
+      path.forEach((x, i) => { CHN[x.id] = { n: x.title, p: i ? path[i - 1].id : '', at: Date.now() }; }); if (me) me.aud = drvKind(path.slice().reverse()); return jx({ ok: !!me, me, path, why: me ? '' : `Not found, or not shared with ${GW.email || 'your Google account'}.` }); } catch (e) { return jx(drvErr(e)); } },
+  drvRootRows: () => jx(roots().filter(r => !r.temp).map(r => ({ id: r.id, title: r.title || r.name || r.id, folder: r.isFolder !== false, mime: r.isFolder === false ? '' : GFOLDER, modified: r.lastNew || '', size: 0, owner: '', ownerMail: '', url: '', shortcut: false, drive: '', parent: '', state: '', use: '', aud: drvNever(r.id) ? 'never' : 'yes' }))),
   drvPlaces: () => { const R = roots(), L = places(), out = L.map(p => Object.assign({}, p)); R.forEach(r => { let o = out.find(x => x.id === r.id); if (!o) { o = { id: r.id, kind: r.isFolder === false ? 'file' : 'folder', first: r.added || '', last: r.lastRead || '', n: 0 }; out.push(o); } o.title = r.title || r.name || o.title || r.id; if (r.isFolder === false) o.kind = 'file'; o.root = { on: !r.off, lastRead: r.lastRead || '', count: r.count || 0, bad: !!r.bad, lastNew: r.lastNew || '', newTotal: r.newTotal || 0 }; });
     return jx(out.map(o => ({ id: o.id, title: o.title || o.id, kind: o.kind || 'folder', path: o.path || [], pin: !!o.pin, last: o.last || '', n: o.n || 0, root: o.root || null }))); },
   drvSee: oJ => { placeSee(JSON.parse(oJ)); return jx({ ok: true }); },
   drvPin: (id, on) => { const p = places().find(x => x.id === id); if (p) { p.pin = !!on; save('prefs'); } else if (on) { const r = roots().find(x => x.id === id); places().push({ id, title: r ? r.title || r.name : id, kind: r && r.isFolder === false ? 'file' : 'folder', pin: true, first: new Date().toISOString(), last: new Date().toISOString(), n: 1 }); save('prefs'); } return jx({ ok: true }); },
   drvForget: id => { P_set(places().filter(x => x.id !== id)); save('prefs'); return jx({ ok: true }); },
   // "read by itself": on = checked every few minutes; off = left alone, what was read stays in the audit
-  drvWatch: (id, title, on, kind) => { if (!own345()) return jx({ ok: false, why: ['Only the Owner changes this'] }); if (RO.on) return jx({ ok: false, why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] }); if (!/^[A-Za-z0-9_-]{10,}$/.test(String(id))) return jx({ ok: false, why: ['Not a Drive folder'] }); let r = roots().find(x => x.id === id);
+  drvWatch: (id, title, on, kind) => { if (!own345()) return jx({ ok: false, why: ['Only the Owner changes this'] }); if (RO.on) return jx({ ok: false, why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] }); if (!/^[A-Za-z0-9_-]{10,}$/.test(String(id))) return jx({ ok: false, why: ['Not a Drive folder'] }); if (on && drvNever(id)) return jx({ ok: false, code: 'never', why: ['You set this one to “never read”. Take that off first.'] }); let r = roots().find(x => x.id === id);
     if (on) { if (!r) { r = { id, name: title || 'Drive folder', title: title || '', added: new Date().toISOString() }; roots().push(r); } r.fromLink = true; r.ro = true; r.off = false; r.bad = false; if (kind === 'file') r.isFolder = false; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== id); DCH.full = 0; } else if (r) r.off = true;
     save('prefs'); changeLog('drive', title || id, null, on ? 'read by itself' : 'not read by itself', 'Google Drive'); try { helperSync(true); } catch (e) { } return jx({ ok: true }); },
+});
+
+// ---- only my audit folders (v3.46.0) ---------------------------------------------------------------------------------
+// The list of folders the tool reads (roots) IS the permission: whatever is not in it, or lies in a “never read” folder, is not opened by any part of the tool –
+// not by the automatic check, not by Start audit, not by the helper or the night audit. Looking around only shows names.
+const CHN = {}; // the way up from a folder, so it is asked only once
+const drvIsRoot = id => roots().some(r => r.id === id && !r.temp);
+async function drvUp(id) { const h = CHN[id]; if (h && Date.now() - h.at < 30 * 60e3) return h; try { const f = await (await gwFetch(`${DAPI}/${encodeURIComponent(id)}?fields=id,name,parents,shortcutDetails&supportsAllDrives=true`)).json(); return (CHN[id] = { n: f.name || '', p: (f.parents || [])[0] || '', at: Date.now() }); } catch (e) { if (e && e.code !== 'tool_error') throw e; return { n: '', p: '' }; } }
+async function drvChain(id) { const out = []; let cur = id; for (let i = 0; i < 12 && cur && !out.some(x => x.id === cur); i++) { const m = await drvUp(cur); out.push({ id: cur, title: m.n }); cur = m.p; } return out; }
+const drvKind = chain => chain.some(x => drvNever(x.id)) ? 'never' : !chain.length ? '' : drvIsRoot(chain[0].id) ? 'yes' : chain.some(x => drvIsRoot(x.id)) ? 'in' : '';
+const drvMay = () => !own345() ? { ok: false, why: ['Only the Owner changes this'] } : RO.on ? { ok: false, why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] } : null;
+const drvTell = (what, how) => { changeLog('drive', what, null, how, 'Google Drive'); save('prefs'); try { helperSync(true); } catch (e) { } };
+async function drvTake(test) { const L = FILES.filter(f => !f._hist && f.driveId && test(f)); for (const f of L) { FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); if (DRV.seen) delete DRV.seen[f.driveId]; FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); } if (L.length) { try { await DB.put('kv', 'driveSeen', DRV.seen || {}); } catch (e) { } invalidate(); } return L.length; }
+Object.assign(window.AD_API, {
+  // add ticked folders to the list; a folder that already lies inside one of them is not added twice
+  drvAdd: async (itemsJ, on) => { const no = drvMay(); if (no) return jx(no); const done = [], skip = []; try { for (const it of JSON.parse(itemsJ).slice(0, 60)) { if (!it || !/^[A-Za-z0-9_-]{10,}$/.test(String(it.id))) continue; const c = await drvChain(it.id), k = drvKind(c); if (k === 'never') { skip.push(`${it.title} (never read)`); continue; } if (k === 'in') { skip.push(`${it.title} (already inside an audit folder)`); continue; }
+      let r = roots().find(x => x.id === it.id); if (!r) { r = { id: it.id, name: it.title, title: it.title, added: new Date().toISOString() }; roots().push(r); } r.fromLink = true; r.ro = true; r.off = on === false; r.bad = false; if (it.folder === false) r.isFolder = false; if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== it.id); done.push(it.title);
+      placeSee({ id: it.id, title: it.title, kind: it.folder === false ? 'file' : 'folder', path: c.slice(1).reverse() }); } } catch (e) { const x = drvErr(e); if (!done.length) return jx({ ok: false, code: x.code, why: [x.why] }); }
+    if (done.length) { DCH.full = 0; drvTell(done.join(', '), 'added to the audit folders'); } return jx({ ok: true, done, skip }); },
+  // take a folder off the list: hidden and never read again; Google Drive itself is not touched
+  drvDrop: async (id, takeOut) => { const no = drvMay(); if (no) return jx(no); const r = roots().find(x => x.id === id); if (!r) return jx({ ok: false, why: ['It is not in the list'] }); if (DRV.busy) return jx({ ok: false, why: ['Google Drive is being read right now. Try again in a moment.'] }); const t = r.title || r.name || '';
+    K.prefs.driveRoots = roots().filter(x => x.id !== id); K.prefs.rootsGone = [...new Set([...(K.prefs.rootsGone || []), id])]; const n = takeOut ? await drvTake(f => f.driveId === id || (underPath(f, t) && !inActive(f))) : 0; drvTell(t || id, `taken off the audit folders${takeOut ? `, ${n} files taken out of the audit` : ''}`); return jx({ ok: true, n, root: r }); },
+  drvBack: rJ => { const no = drvMay(); if (no) return jx(no); const r = JSON.parse(rJ); if (r && r.id && !drvIsRoot(r.id)) roots().push(r); K.prefs.rootsGone = (K.prefs.rootsGone || []).filter(x => x !== r.id); drvTell(r.title || r.name || r.id, 'back in the audit folders'); return jx({ ok: true }); },
+  // how many files of the audit came from it (asked before it is taken off or blocked)
+  drvUsed: async id => { let t = ''; const r = roots().find(x => x.id === id); try { const c = await drvChain(id); const n = c.findIndex(x => drvIsRoot(x.id)); if (n > -1) t = c.slice(0, n + 1).reverse().map(x => x.title).join('/'); } catch (e) { } if (!t && r) t = r.title || r.name || ''; const L = FILES.filter(f => !f._hist && f.driveId && (f.driveId === id || f.driveParent === id || underPath(f, t))); return jx({ n: L.length, path: t, months: [...new Set(L.flatMap(f => f.parts.filter(p => p.acct && p.acct !== '*' && p.month && !p.ignored).map(p => p.acct + '|' + p.month)))].length }); },
+  // never read: a lock on a folder or file, also inside an audit folder (for example salaries)
+  drvBlock: async (id, title, on, takeOut) => { const no = drvMay(); if (no) return jx(no); if (!Array.isArray(K.prefs.drvNo)) K.prefs.drvNo = []; const L = K.prefs.drvNo; let x = L.find(y => y.id === id), n = 0; if (!x) { x = { id, title: String(title || '').slice(0, 160) }; L.push(x); } if (title) x.title = String(title).slice(0, 160);
+    if (on) { const u = JSON.parse(await window.AD_API.drvUsed(id)); x.path = u.path || ''; } x.on = !!on; x.at = new Date().toISOString(); if (on && DRV.busy) { await drvFree(true); } if (on && takeOut) n = await drvTake(f => f.driveId === id || f.driveParent === id || underPath(f, x.path)); DCH.full = 0; drvTell(x.title || id, on ? `never read${n ? `, ${n} files taken out of the audit` : ''}` : 'may be read again'); return jx({ ok: true, n }); },
+  drvBlocked: () => jx((K.prefs.drvNo || []).filter(x => x.on !== false).map(x => ({ id: x.id, title: x.title || x.id, path: x.path || '', at: x.at || '' }))),
+  // where could audit files be? asked by file NAME only, nothing is opened; folders already in the list or blocked are left out
+  drvSuggest: async () => { try { const names = ['Transaction_report', 'Transaction report', 'OrdersReport', 'Orders report', 'Order Sheet', 'Orders_SpreadSheet', 'aliexpress report', 'BAY-']; const u = new URL(DAPI); u.searchParams.set('q', `(${names.map(n => `name contains '${n}'`).join(' or ')}) and mimeType != '${GFOLDER}' and trashed = false`); u.searchParams.set('pageSize', '300'); u.searchParams.set('orderBy', 'modifiedTime desc'); u.searchParams.set('fields', `files(${DF})`); u.searchParams.set('supportsAllDrives', 'true'); u.searchParams.set('includeItemsFromAllDrives', 'true'); u.searchParams.set('corpora', 'allDrives');
+      const j = await (await gwFetch(u)).json(), by = {}; for (const f of (j.files || [])) { if (drvPriv(f) || !drvCan(f.mimeType) || f.mimeType === GSHORT) continue; const p = (f.parents || [])[0] || '', k = p || f.id; const o = by[k] = by[k] || { id: k, folder: !!p, title: p ? '' : f.name, n: 0, files: [], last: '', owner: ((f.owners || [])[0] || {}).displayName || '' }; o.n++; if (o.files.length < 3) o.files.push(f.name); if (f.modifiedTime > o.last) o.last = f.modifiedTime; }
+      const out = []; for (const o of Object.values(by).sort((a, b) => b.n - a.n || (b.last > a.last ? 1 : -1)).slice(0, 40)) { const c = await drvChain(o.id); if (drvKind(c)) continue; if (o.folder) { o.title = c[0].title; if (!o.title) { o.title = 'Folder shared in part'; } } o.path = c.slice(1).reverse().map(x => x.title).filter(Boolean); if (PRIV_NAME.test(o.title)) continue; out.push(o); } return jx({ ok: true, rows: out.slice(0, 25) }); } catch (e) { return jx(drvErr(e)); } },
 });
 
 // ---- Start audit ----------------------------------------------------------------------------------------------------
@@ -6444,7 +6485,7 @@ Object.assign(window.AD_API, {
 const AUD = { run: null, last: null };
 // opened folders, audits and each account's folder made here since the shared copy was written are kept when a copy from another device arrives
 function join345(L, at) { const P = K.prefs, since = at - 864e5; const mix = (mine, theirs, when) => { const o = (theirs || []).slice(); mine.forEach(x => { const i = o.findIndex(y => y.id === x.id); if (i > -1) { if (String(x[when] || '') > String(o[i][when] || '')) o[i] = x; } else if (Date.parse(x[when] || '') > since) o.push(x); }); return o; };
-  P.places = mix(L.places, P.places, 'last'); P.audRuns = mix(L.audRuns, P.audRuns, 'at').sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 25); P.acctSrc = Object.assign({}, L.acctSrc, P.acctSrc || {}); }
+  P.places = mix(L.places, P.places, 'last'); P.drvNo = mix(L.drvNo || [], P.drvNo, 'at'); P.audRuns = mix(L.audRuns, P.audRuns, 'at').sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 25); P.acctSrc = Object.assign({}, L.acctSrc, P.acctSrc || {}); }
 function audRuns() { if (!Array.isArray(K.prefs.audRuns)) K.prefs.audRuns = []; return K.prefs.audRuns; }
 const audSay = m => { if (AUD.run) AUD.run.msg = m; };
 async function audWork(R) {
@@ -6454,9 +6495,10 @@ async function audWork(R) {
     if (!gwOk() && !(await gwSilent())) throw Object.assign(new Error('Google is not connected'), { code: 'needs_reauth' });
     if (!DRV.mcp) DRV.mcp = GDRIVE; WS.on = true; WS.ids = new Set(); WS.log = []; WS.busy = true; /* keeps collecting after the first file */ WS.collect = true; DRV.ws = true;
     for (const it of R.items) { if (R.stop) break; audSay(`Opening “${it.title}”…`); let r = roots().find(x => x.id === it.id), fresh = false;
-      if (!r) { r = { id: it.id, name: it.title, title: it.title, added: new Date().toISOString() }; roots().push(r); fresh = true; } if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== it.id);
+      if (!r) { r = { id: it.id, name: it.title, title: it.title, added: new Date().toISOString() }; if (it.base) { r.base = it.base; r.temp = true; } roots().push(r); fresh = true; } if (K.prefs.rootsGone) K.prefs.rootsGone = K.prefs.rootsGone.filter(x => x !== it.id);
       r.fromLink = true; r.ro = true; if (it.folder === false) r.isFolder = false; const was = r.acct; if (R.acct) r.acct = R.acct;
       DRV.only = it.id; DRV.hintMonth = R.month || null; try { await driveSync(true); } finally { DRV.only = null; DRV.hintMonth = null; const o = r; r = roots().find(x => x.id === it.id) || r; if (o !== r) rootsKeep([o]); if (was) r.acct = was; else delete r.acct; }
+      if (r.temp) { K.prefs.driveRoots = roots().filter(x => x.id !== it.id); if (r.bad) wsLog(it.title, 'bad', 'Google Drive did not open it.'); if (DRV.err) throw Object.assign(new Error(DRV.msg || DRV.err), { code: DRV.err }); continue; } /* inside an audit folder: that one stays the only entry */
       if (fresh) r.off = !R.watch; else if (R.watch) r.off = false;
       if (r.bad) wsLog(it.title, 'bad', `Google Drive did not open it. Ask for access for ${GW.email || 'your Google account'}.`);
       if (DRV.err) throw Object.assign(new Error(DRV.msg || DRV.err), { code: DRV.err }); }
@@ -6480,6 +6522,9 @@ Object.assign(window.AD_API, {
     const items = (o.items || []).filter(x => x && /^[A-Za-z0-9_-]{10,}$/.test(String(x.id))).filter((x, i, A) => A.findIndex(y => y.id === x.id) === i).slice(0, 60).map(x => ({ id: String(x.id), title: String(x.title || 'Drive file').slice(0, 160), folder: x.folder !== false })); if (!items.length) return jx({ ok: false, why: ['Choose a folder or a file first'] });
     if (o.acct && !acctById(o.acct)) return jx({ ok: false, why: ['Account not found'] }); if (o.month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(o.month)) return jx({ ok: false, why: ['Choose a month'] });
     if (!gwOk() && !(await gwSilent())) return jx({ ok: false, code: 'needs_reauth', why: ['Google is not connected'] });
+    const strange = []; try { for (const it of items) { const c = await drvChain(it.id), k = drvKind(c); if (k === 'never') return jx({ ok: false, code: 'never', why: [`“${it.title}” is set to “never read”. Take that off on the Google Drive page first.`] }); if (!k) strange.push(it); else if (k === 'in') { const n = c.findIndex(x => drvIsRoot(x.id)); it.base = c.slice(1, n + 1).reverse().map(x => x.title).join('/'); } } } catch (e) { const x = drvErr(e); return jx({ ok: false, code: x.code, why: [x.why] }); }
+    if (strange.length && !o.add) return jx({ ok: false, code: 'not_chosen', items: strange, why: [`${strange.map(x => `“${x.title}”`).join(', ')} ${strange.length > 1 ? 'are' : 'is'} not in your audit folders, so nothing was read.`] });
+    if (AUD.run) return jx({ ok: false, why: ['An audit is already running'] });
     const R = AUD.run = { id: 'r' + Date.now().toString(36), at: new Date().toISOString(), acct: o.acct || '', month: o.month || '', items, watch: o.watch !== false, st: 'run', msg: 'Starting…', ids: [], log: [], keys: [] }; audWork(R).catch(e => { logErr(e, 'audit run'); R.st = 'error'; R.err = String(e.message || e); AUD.last = R; AUD.run = null; }); return jx({ ok: true, id: R.id }); },
   audLive: () => { const R = AUD.run; if (!R) return jx(AUD.last ? { id: AUD.last.id, st: AUD.last.st, err: AUD.last.err || '' } : null); const L = WS.log, nd = L.filter(x => x.st === 'done' || x.st === 'bad').length; return jx({ id: R.id, st: 'run', msg: DRV.busy && DRV.msg ? String(DRV.msg).replace(/<[^>]+>/g, '') : R.msg, n: nd, total: L.length, acct: R.acct, month: R.month, items: R.items, log: L.slice(-60).reverse().map(x => ({ name: x.name, st: x.st, msg: String(x.msg || '').replace(/<[^>]+>/g, '') })) }); },
   audStop: () => { if (AUD.run) { AUD.run.stop = true; DRV.stop = true; drvFree(true); } return jx({ ok: true }); },
