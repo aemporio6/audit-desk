@@ -44,10 +44,13 @@ function ad_install(): array {
     "CREATE TABLE IF NOT EXISTS ad_access (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), role VARCHAR(20), ip VARCHAR(64), method VARCHAR(8), route VARCHAR(80), status INT)$eng",
     "CREATE TABLE IF NOT EXISTS ad_journal (id $ai, at VARCHAR(30) NOT NULL, who VARCHAR(190), kind VARCHAR(40) NOT NULL, ref VARCHAR(255), old_v TEXT, new_v TEXT, why TEXT, client_id VARCHAR(64), prev_hash CHAR(64) NOT NULL, hash CHAR(64) NOT NULL)$eng",
   ];
+  // v1.6: the hisab book – one sheet per account and month, every change a new version, a locked sheet is never replaced
+  $sql[] = "CREATE TABLE IF NOT EXISTS ad_hisab (id $ai, acct VARCHAR(120) NOT NULL, month CHAR(7) NOT NULL, ver INT NOT NULL, fp VARCHAR(40) NOT NULL, app VARCHAR(20), profit BIGINT NOT NULL DEFAULT 0, sales BIGINT NOT NULL DEFAULT 0, state VARCHAR(10), final TINYINT NOT NULL DEFAULT 0, locked TINYINT NOT NULL DEFAULT 0, info $big, book $big, n_lines INT NOT NULL DEFAULT 0, reason TEXT, made_at VARCHAR(30) NOT NULL, made_by VARCHAR(190), seen_at VARCHAR(30), night_fp VARCHAR(40), night_profit BIGINT, night_at VARCHAR(30), drift TEXT)$eng";
   foreach ($sql as $q) $db->exec($q);
+  try { $db->exec('CREATE UNIQUE INDEX ad_hisab_key ON ad_hisab (acct, month, ver)'); } catch (Throwable $e) { } // already there
   if (ad_is_mysql()) $db->exec('ALTER TABLE ad_settings MODIFY v MEDIUMTEXT'); // the night result can be bigger than 64 KB
   try { $db->exec('CREATE INDEX ad_access_ip_at ON ad_access (ip, at)'); } catch (Throwable $e) { } // already there
-  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors', 'ad_journal']];
+  return ['ok' => true, 'tables' => ['ad_state', 'ad_history', 'ad_change_log', 'ad_api_keys', 'ad_settings', 'ad_users', 'ad_access', 'ad_errors', 'ad_journal', 'ad_hisab']];
 }
 function ad_now(): string { return gmdate('Y-m-d\TH:i:s\Z'); }
 function ad_log(string $who, string $action, $detail): void {
@@ -282,6 +285,24 @@ function ad_journal_verify(): array { $prev = str_repeat('0', 64); $n = 0;
   foreach (ad_db()->query('SELECT * FROM ad_journal ORDER BY id') as $r) { $n++; if ($r['prev_hash'] !== $prev || ad_journal_hash($prev, $r) !== $r['hash']) return ['ok' => false, 'lines' => $n, 'broken_at' => (int)$r['id'], 'at' => $r['at']]; $prev = $r['hash']; }
   return ['ok' => true, 'lines' => $n, 'last' => $prev]; }
 function ad_journal_seal(?string $day = null): array { $day = $day ?: gmdate('Y-m-d'); $v = ad_journal_verify(); ad_setting('seal:' . $day, json_encode(['at' => ad_now()] + $v, AD_J)); return ['day' => $day] + $v; }
+// ---------- the hisab book ----------
+const AD_HISAB_COLS = 'acct, month, ver, fp, app, profit, sales, state, final, locked, info, n_lines, reason, made_at, made_by, seen_at, night_fp, night_profit, night_at, drift';
+function ad_hisab_row(array $r): array { foreach (['ver', 'profit', 'sales', 'n_lines'] as $k) $r[$k] = (int)$r[$k]; foreach (['final', 'locked'] as $k) $r[$k] = (bool)$r[$k]; $r['night_profit'] = $r['night_profit'] === null ? null : (int)$r['night_profit']; $r['info'] = json_decode((string)$r['info']) ?: new stdClass(); $r['drift'] = $r['drift'] ? json_decode((string)$r['drift']) : null; unset($r['book']); return $r; }
+function ad_hisab_last(string $a, string $m): ?array { $s = ad_db()->prepare('SELECT * FROM ad_hisab WHERE acct = ? AND month = ? ORDER BY ver DESC LIMIT 1'); $s->execute([$a, $m]); $r = $s->fetch(); return $r ?: null; }
+function ad_hisab_save(array $who, array $sheets, bool $night): array { $db = ad_db(); $o = ['new' => 0, 'same' => 0, 'changed' => 0, 'kept_locked' => 0, 'bad' => 0]; $now = ad_now();
+  $db->beginTransaction(); try { foreach (array_slice($sheets, 0, 200) as $x) { $x = (array)$x; $a = substr((string)($x['acct'] ?? ''), 0, 120); $m = (string)($x['month'] ?? ''); $fp = substr((string)($x['fp'] ?? ''), 0, 40);
+    if ($a === '' || $fp === '' || !preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $m)) { $o['bad']++; continue; }
+    $p = (int)($x['profit'] ?? 0); $sl = (int)($x['sales'] ?? 0); $lock = !empty($x['locked']) ? 1 : 0; $cur = ad_hisab_last($a, $m);
+    if ($night && $cur) { $db->prepare('UPDATE ad_hisab SET night_fp = ?, night_profit = ?, night_at = ? WHERE id = ?')->execute([$fp, $p, $now, $cur['id']]); $o[$cur['fp'] === $fp ? 'same' : 'changed']++; continue; } // the second, independent sum: it is compared, it never replaces
+    $info = json_encode($x['info'] ?? new stdClass(), AD_J); $st = substr((string)($x['state'] ?? ''), 0, 10); $fin = !empty($x['final']) ? 1 : 0;
+    if ($cur && $cur['fp'] === $fp) { $db->prepare('UPDATE ad_hisab SET state = ?, final = ?, locked = ?, info = ?, app = ?, seen_at = ?, drift = NULL WHERE id = ?')->execute([$st, $fin, $lock, $info, substr((string)($x['app'] ?? ''), 0, 20), $now, $cur['id']]); if (!$cur['book'] && is_array($x['lines'] ?? null)) $db->prepare('UPDATE ad_hisab SET book = ?, n_lines = ? WHERE id = ?')->execute([base64_encode(gzdeflate(json_encode($x['lines'], AD_J), 6)), count($x['lines']), $cur['id']]); $o['same']++; continue; }
+    if ($cur && (int)$cur['locked'] && $lock) { $db->prepare('UPDATE ad_hisab SET drift = ?, seen_at = ? WHERE id = ?')->execute([json_encode(['at' => $now, 'profit' => $p, 'sales' => $sl, 'fp' => $fp, 'why' => substr((string)($x['reason'] ?? ''), 0, 1000)], AD_J), $now, $cur['id']]); $o['kept_locked']++; continue; } // a locked sheet stays as it was; the difference is written beside it
+    $lines = $x['lines'] ?? null; $book = is_array($lines) ? base64_encode(gzdeflate(json_encode($lines, AD_J), 6)) : null; $v = $cur ? (int)$cur['ver'] + 1 : 1;
+    $db->prepare('INSERT INTO ad_hisab (acct, month, ver, fp, app, profit, sales, state, final, locked, info, book, n_lines, reason, made_at, made_by, seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')->execute([$a, $m, $v, $fp, substr((string)($x['app'] ?? ''), 0, 20), $p, $sl, $st, $fin, $lock, $info, $book, is_array($lines) ? count($lines) : 0, substr((string)($x['reason'] ?? ''), 0, 2000), $now, $who['who'], $now]);
+    if ($v > 6) $db->prepare('UPDATE ad_hisab SET book = NULL WHERE acct = ? AND month = ? AND ver <= ? AND locked = 0')->execute([$a, $m, $v - 6]); // old versions keep their figures and reason; the lines of the last six are kept
+    $o[$cur ? 'changed' : 'new']++; }
+    $db->commit(); } catch (Throwable $e) { $db->rollBack(); throw $e; }
+  return $o; }
 function ad_route(): void {
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   $path = '/' . trim((string)($_GET['r'] ?? ($_SERVER['PATH_INFO'] ?? '')), '/');
@@ -379,6 +400,12 @@ function ad_route(): void {
     ad_log($who['who'], 'night_result', ['ok' => !empty($b['ok']), 'files' => $b['files'] ?? null, 'mistakes' => $b['mistakes'] ?? null, 'why' => $b['why'] ?? null]);
     ad_out(200, ['ok' => true]);
   }
+  // ---- the hisab book: what was worked out is kept, so it is never worked out from zero again and every change can be seen ----
+  if ($path === '/hisab' && $method === 'POST') { $who = ad_caller(); $night = $who['who'] === 'key:Night audit (server)'; if (!$night) ad_need_owner($who); if (empty($who['write'])) ad_fail(403, 'read_only', 'This key may only read.'); $b = ad_body(); $r = ad_hisab_save($who, (array)($b['sheets'] ?? []), $night); if ($r['new'] + $r['changed'] + $r['kept_locked'] > 0 && !$night) ad_log($who['who'], 'hisab', $r); ad_out(200, ['ok' => true] + $r); }
+  if ($path === '/hisab' && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); $L = ad_db()->query('SELECT ' . implode(', ', array_map(fn($c) => 'h.' . trim($c), explode(',', AD_HISAB_COLS))) . ' FROM ad_hisab h JOIN (SELECT acct a2, month m2, MAX(ver) v2 FROM ad_hisab GROUP BY acct, month) t ON h.acct = t.a2 AND h.month = t.m2 AND h.ver = t.v2 ORDER BY h.acct, h.month')->fetchAll(); ad_out(200, ['ok' => true, 'sheets' => array_map('ad_hisab_row', $L)]); }
+  if (preg_match('#^/hisab/([^/]+)/(\d{4}-\d\d)(?:/(\d+))?$#', $path, $m) && $method === 'GET') { $who = ad_caller(); ad_need_owner($who); $a = rawurldecode($m[1]);
+    if (empty($m[3])) { $s = ad_db()->prepare('SELECT ' . AD_HISAB_COLS . ' FROM ad_hisab WHERE acct = ? AND month = ? ORDER BY ver DESC LIMIT 60'); $s->execute([$a, $m[2]]); ad_out(200, ['ok' => true, 'versions' => array_map('ad_hisab_row', $s->fetchAll())]); }
+    $s = ad_db()->prepare('SELECT * FROM ad_hisab WHERE acct = ? AND month = ? AND ver = ?'); $s->execute([$a, $m[2], (int)$m[3]]); $r = $s->fetch(); if (!$r) ad_fail(404, 'no_version', 'That version is not kept.'); $lines = $r['book'] ? json_decode((string)gzinflate((string)base64_decode((string)$r['book']))) : null; ad_out(200, ['ok' => true, 'sheet' => ad_hisab_row($r), 'lines' => $lines]); }
   if ($path === '/night/run' && $method === 'POST') {
     $who = ad_caller(); ad_need_owner($who);
     $tk = json_decode((string)ad_setting('night_token'), true); if (!$tk || $tk['exp'] <= time() + 60) ad_fail(409, 'no_pass', 'No Google Drive pass yet – the helper gives one first.');

@@ -108,6 +108,14 @@ ok "night: a key cannot start it" "$(c -X POST -H "X-Api-Key: $H" -d '{}' ${B}ni
 ok "night: the helper (a key) can read the result for the morning email" "$(c -H "X-Api-Key: $H" ${B}night)" '"files":3'
 ok "night: no Drive pass in backups" "$(c -X POST -H 'Authorization: Bearer good' -d '{}' ${B}backups/now >/dev/null; gzip -dc $T/backups/ad-$(date -u +%F).json.gz | grep -c night_token || true)" '^0'
 ok "unknown address" "$(c ${B}nothing)" 'not_found'
+# the hisab book
+ok "hisab: a stranger may not read it" "$(c -H 'Authorization: Bearer other' ${B}hisab)" '"ok":false'
+ok "hisab: first version kept" "$(c -X POST -H 'Authorization: Bearer good' -d '{"sheets":[{"acct":"a","month":"2026-10","fp":"f1","profit":100,"sales":500,"lines":[["sale","sales","2026-10-01",500]]},{"acct":"","month":"x","fp":""}]}' ${B}hisab)" '"new":1,"same":0,"changed":0,"kept_locked":0,"bad":1'
+ok "hisab: a change is a new version with the reason" "$(c -X POST -H 'Authorization: Bearer good' -d '{"sheets":[{"acct":"a","month":"2026-10","fp":"f2","profit":90,"sales":500,"reason":"changed file","locked":true}]}' ${B}hisab)" '"changed":1'
+ok "hisab: a locked month is not replaced" "$(c -X POST -H 'Authorization: Bearer good' -d '{"sheets":[{"acct":"a","month":"2026-10","fp":"f3","profit":1,"locked":true}]}' ${B}hisab)" '"kept_locked":1'
+ok "hisab: both versions are there, the old one with its lines" "$(c -H 'Authorization: Bearer good' ${B}hisab/a/2026-10/1)" '"profit":100.*"lines":\[\["sale"'
+ok "hisab: a key of another program may not write it" "$(c -X POST -H "X-Api-Key: $W" -d '{"sheets":[]}' ${B}hisab)" 'owner_only'
+ok "hisab: the night job wrote its own sums" "$(c -H 'Authorization: Bearer good' ${B}hisab)" '"month":"2026-10","ver":1.*"profit":7625'
 # journal: lines with a hash chain; the same line twice is kept once; a changed old line is found
 ok "journal: lines added" "$(c -X POST -H 'Authorization: Bearer good' -d '{"lines":[{"id":"x1","kind":"cost","ref":"12-34567-89012","old":"","new":"4.20","why":"AliExpress order"},{"id":"x2","kind":"lock","ref":"a 2026-10","new":"locked"}]}' ${B}journal)" '"added":2'
 ok "journal: same line again not added" "$(c -X POST -H 'Authorization: Bearer good' -d '{"lines":[{"id":"x1","kind":"cost","ref":"12-34567-89012","new":"4.20"}]}' ${B}journal)" '"already":1'

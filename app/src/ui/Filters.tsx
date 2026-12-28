@@ -1,6 +1,6 @@
 import { Input, Space, Tag, Button, Dropdown, Tooltip, message, Grid, Badge } from 'antd';
 import { SearchOutlined, SaveOutlined, ClearOutlined, FilterOutlined } from '@ant-design/icons';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { KEY_KIND, listValues, useLists } from './AddNew';
 import { SmartSelect } from './SmartSelect';
@@ -15,8 +15,9 @@ export function useFilters(keys: string[]) {
   const [sp, setSp] = useSearchParams();
   const state = useMemo(() => { const o: FilterState = {}; [...keys, 'q'].forEach(k => { const v = sp.get(k); if (v) o[k] = k === 'q' ? [v] : v.split(','); }); return o; }, [sp, keys.join()]);
   const set = (k: string, v: string[]) => { const n = new URLSearchParams(sp); if (v.length && v.join('')) n.set(k, k === 'q' ? v[0] : v.join(',')); else n.delete(k); setSp(n, { replace: true }); };
-  const clear = () => setSp(new URLSearchParams(), { replace: true });
-  return { state, set, clear, setAll: (o: FilterState) => { const n = new URLSearchParams(); Object.entries(o).forEach(([k, v]) => v && v.length && n.set(k, k === 'q' ? v[0] : v.join(','))); setSp(n, { replace: true }); } };
+  const rest = () => { const n = new URLSearchParams(sp); [...keys, 'q'].forEach(k => n.delete(k)); return n; }; /* what is not a filter (the open step) stays */
+  const clear = () => setSp(rest(), { replace: true });
+  return { state, set, clear, setAll: (o: FilterState) => { const n = rest(); Object.entries(o).forEach(([k, v]) => v && v.length && n.set(k, k === 'q' ? v[0] : v.join(','))); setSp(n, { replace: true }); } };
 }
 
 export function match<T>(rows: T[], f: FilterState, get: Record<string, (r: T) => string>, text: (r: T) => string) {
@@ -27,7 +28,8 @@ export function match<T>(rows: T[], f: FilterState, get: Record<string, (r: T) =
 export function FilterBar({ screen, defs, f, total, shown }: { screen: string; defs: FilterDef[]; f: ReturnType<typeof useFilters>; total: number; shown: number }) {
   const lists = useLists();
   const [q, setQ] = useState(f.state.q?.[0] || ''); const phone = Grid.useBreakpoint().md === false; const [open, setOpen] = useState(false);
-  useEffect(() => { const t = setTimeout(() => f.set('q', q ? [q] : []), 250); return () => clearTimeout(t); }, [q]);
+  const now = useRef(f); now.current = f; /* a filter pressed while this waited was thrown away before (28-12) */
+  useEffect(() => { if ((now.current.state.q?.[0] || '') === q) return; const t = setTimeout(() => now.current.set('q', q ? [q] : []), 250); return () => clearTimeout(t); }, [q]);
   const viewsKey = 'ad4-views-' + screen;
   const views: { name: string; f: FilterState }[] = (() => { try { return JSON.parse(localStorage.getItem(viewsKey) || '[]'); } catch { return []; } })();
   const save = () => { const name = window.prompt('Name for this view (for example “Vzoope mistakes”)'); if (!name) return; try { localStorage.setItem(viewsKey, JSON.stringify([...views.filter(v => v.name !== name), { name, f: f.state }])); message.success('View saved: ' + name); } catch { message.warning('This browser does not keep saved views.'); } };

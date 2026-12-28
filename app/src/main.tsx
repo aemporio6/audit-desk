@@ -41,6 +41,9 @@ const HistoryPage = lazy(() => import('./pages/History'));
 const Lists = lazy(() => import('./pages/Lists'));
 const Drive = lazy(() => import('./pages/Drive'));
 const Start = lazy(() => import('./pages/Start'));
+const HisabPage = lazy(() => import('./pages/Hisab'));
+const Run = lazy(() => import('./pages/Run'));
+const HisabAcct = lazy(() => import('./pages/HisabAcct'));
 
 function Routed() {
   useKeys();
@@ -69,6 +72,9 @@ function Routed() {
         <Route path="/history" element={<HistoryPage />} />
         <Route path="/lists" element={<Lists />} />
         <Route path="/drive" element={<Drive />} />
+        <Route path="/run" element={<Run />} />
+        <Route path="/hisab" element={<HisabPage />} />
+        <Route path="/hisab/:id" element={<HisabAcct />} />
         <Route path="/start" element={<Start />} />
         <Route path="/audit/:acct/:month" element={<LedgerPage />} />
         <Route path="*" element={<Today />} />

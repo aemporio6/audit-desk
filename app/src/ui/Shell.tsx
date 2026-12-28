@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Layout, Menu, Button, Tooltip, Breadcrumb, Space, Tour, Drawer, Grid, Typography, Badge, Dropdown, Tag, type TourProps, type MenuProps } from 'antd';
-import { GoogleOutlined, HeartOutlined, PauseCircleOutlined, HistoryOutlined, InboxOutlined, OrderedListOutlined, ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined } from '@ant-design/icons';
+import { GoogleOutlined, HeartOutlined, PauseCircleOutlined, HistoryOutlined, InboxOutlined, OrderedListOutlined, ArrowLeftOutlined, ArrowRightOutlined, ZoomInOutlined, ZoomOutOutlined, PlayCircleOutlined, HomeOutlined, AppstoreOutlined, UnorderedListOutlined, FileSearchOutlined, LockOutlined, AppstoreAddOutlined, MenuOutlined, MoreOutlined, TeamOutlined, ControlOutlined, ThunderboltOutlined, ShopOutlined, CloudUploadOutlined, PieChartOutlined, LineChartOutlined, TrophyOutlined, SettingOutlined, FolderOpenOutlined, BankOutlined, MoonOutlined, SunOutlined, ReloadOutlined, WalletOutlined, CalendarOutlined } from '@ant-design/icons';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useData } from '../engine/data';
 import { GlobalSearch } from './GlobalSearch';
@@ -33,6 +33,8 @@ const TOURS: Record<string, { sel: string; title: string; text: string }[]> = {
   '/import': [{ sel: '[data-tour="drop"]', title: 'Bring anything', text: 'Drop files, a whole folder or a zip – Excel, CSV, PDF, Word, pictures, e-mails. Or paste Drive links on the right.' }, { sel: '[data-tour="filters"]', title: 'What was read', text: 'Every file and tab with what it was read as. Change account or month, switch Use off, or press OK on guesses.' }],
   '/start': [{ sel: '[data-tour="who"]', title: 'Whose month?', text: 'Pick the account and month to see what is already in and what is missing. Or leave it empty: the files say it themselves.' }, { sel: '[data-tour="where"]', title: 'Which folder?', text: 'Choose it in Google Drive, or take one from the list under it. Then press Start audit.' }, { sel: '[data-tour="past"]', title: 'Audits you ran', text: 'Open an old result, or run the same folder again with one click.' }],
   '/drive': [{ sel: '[data-tour="places"]', title: 'My audit folders', text: 'The tool reads only these. The switch decides if a folder is read by itself. The eye button hides one again.' }, { sel: '[data-tour="browser"]', title: 'Look inside', text: 'Open a folder by its name and tick what to audit. The three dots set a folder to “never read”, for example salaries. “Add a folder” shows all of Google Drive to choose from.' }],
+  '/run': [{ sel: '[data-tour="runstart"]', title: 'Start', text: 'Choose the month and press Start now. Tick accounts to run only those.' }, { sel: '[data-tour="runlist"]', title: 'One account after the other', text: 'Five steps and six proofs for each account. Final means: all six say yes.' }, { sel: '[data-tour="runauto"]', title: 'By itself', text: 'Switched on, an account starts by itself when its files are complete.' }],
+  '/hisab': [{ sel: '[data-tour="period"]', title: 'Which dates?', text: 'A month, 15 days, a week, a year or any two days. Everything on the page follows it.' }, { sel: '[data-tour="hblegend"]', title: 'What the colours mean', text: 'Red: a mistake is open. Amber: something to look at. Green: clean. Blue: locked. Grey: not audited yet. Press a colour to see only those.' }, { sel: '[data-tour="hbtiles"]', title: 'One tile, one account', text: 'Press a tile: its full accounts open, one step on each page. Tick a page when you checked it.' }],
   '/group': [{ sel: '.ant-select', title: 'Month', text: 'Pick the month. Every company and account of that month shows with totals.' }, { sel: '.ant-collapse', title: 'Checks across all accounts', text: 'Mistakes that only show when all shops are seen together. Open a group to see where.' }],
   '/accounts': [{ sel: '[data-tour="filters"]', title: 'Accounts', text: 'Filter “VA: (no VA)” to see shops without a VA. Pick the VA right in the table, or tick several rows and press Set VA.' }],
   '/bank': [{ sel: '[data-tour="filters"]', title: 'Find a month', text: 'Filter by match state, account or VA. Open a row (+) to see each payout and the bank line it matched.' }],
@@ -59,7 +61,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(() => store.get('ad4-theme', '') === 'dark');
   const [tour, setTour] = useState(false); const [drawer, setDrawer] = useState(false);
   useEffect(() => { (document.documentElement.style as CSSStyleDeclaration & { zoom: string }).zoom = String(zoom); store.set('ad4-zoom', String(zoom)); }, [zoom]);
-  useEffect(() => { store.set('ad4-theme', dark ? 'dark' : 'light'); window.dispatchEvent(new CustomEvent('ad4-theme', { detail: dark })); }, [dark]);
+  useEffect(() => { document.documentElement.toggleAttribute('data-dark', dark); store.set('ad4-theme', dark ? 'dark' : 'light'); window.dispatchEvent(new CustomEvent('ad4-theme', { detail: dark })); }, [dark]);
   const zi = ZOOMS.indexOf(zoom) < 0 ? 2 : ZOOMS.indexOf(zoom);
 
   const t = board?.totals; const todoN = board?.todo.length ?? 0; const missN = board?.missing.length ?? 0;
@@ -67,6 +69,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const g = (label: string, children: NonNullable<MenuProps['items']>) => ({ type: 'group' as const, label: <span style={{ fontSize: 12, letterSpacing: '.06em', textTransform: 'uppercase', fontWeight: 700 }}>{label}</span>, children });
   const items: MenuProps['items'] = [
     { key: '/', icon: <HomeOutlined />, label: 'Today' },
+    { key: '/hisab', icon: <WalletOutlined />, label: <b>All accounts</b> },
+    { key: '/run', icon: <CalendarOutlined />, label: <b>Month run</b> },
     { key: '/start', icon: <PlayCircleOutlined />, label: <b>Start audit</b> },
     g('1 · Bring files', [
       { key: '/drive', icon: <GoogleOutlined />, label: 'Google Drive' },
@@ -107,8 +111,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const go = (k: string) => { setDrawer(false); if (k === 'classic') { window.location.href = classicUrl('v=home'); return; } nav(k); };
   const menu = <Menu data-tour="nav" mode="inline" selectedKeys={[sel === '/audit' ? '/board' : sel]} items={items} onClick={e => go(e.key)} style={{ borderInlineEnd: 0, paddingTop: 8 }} />;
 
-  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/fixes': 'Fix it for me', '/settings': 'Settings', '/partners': 'Partners', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines', '/held': 'Held money', '/health': 'Account health', '/stock': 'Stock', '/history': 'History', '/lists': 'Lists & fields', '/drive': 'Google Drive', '/start': 'Start audit' };
+  const names: Record<string, string> = { '/': 'Today', '/board': 'Board', '/todo': 'To do', '/missing': 'Files missing', '/close': 'Close months', '/rules': 'Rules', '/cases': 'Cases', '/bank': 'Bank match', '/accounts': 'Accounts', '/import': 'Import', '/group': 'Group report', '/fixes': 'Fix it for me', '/settings': 'Settings', '/partners': 'Partners', '/trends': 'Trends', '/scores': 'VA scores', '/audit': 'Money lines', '/held': 'Held money', '/health': 'Account health', '/stock': 'Stock', '/history': 'History', '/lists': 'Lists & fields', '/drive': 'Google Drive', '/start': 'Start audit', '/hisab': 'All accounts', '/run': 'Month run' };
   const crumbs = [{ title: <Link to="/">Home</Link> }, ...(sel !== '/' ? [{ title: names[sel] || sel }] : [])];
+  if (sel === '/hisab' && loc.pathname.split('/')[2]) { const acc = board?.accounts.find(x => x.id === decodeURIComponent(loc.pathname.split('/')[2])); crumbs.splice(1, 1, { title: <Link to="/hisab">All accounts</Link> }, { title: acc?.name ?? 'Full accounts' }); }
   if (sel === '/audit') { const [, , a, m] = loc.pathname.split('/'); const acc = board?.accounts.find(x => x.id === decodeURIComponent(a || '')); crumbs.splice(1, 1, { title: <Link to="/board">Board</Link> }, { title: `${acc?.name ?? ''} · ${m ?? ''}` }); }
 
   const steps: TourProps['steps'] = useMemo(() => (TOURS[sel] || []).filter(s => typeof document !== 'undefined').map(s => ({ title: s.title, description: s.text, target: () => document.querySelector(s.sel) as HTMLElement })), [sel, tour]);

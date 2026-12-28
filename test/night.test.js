@@ -10,6 +10,7 @@ for (const [dir, expF] of sets) {
   const bad = Object.entries(E.months).filter(([m, x]) => { const r = R.rows.find(y => y.month === m); return !r || r.profit !== x.profit || (x.gross != null && r.sales !== x.gross); }).map(([m, x]) => `${m}: ${(R.rows.find(y => y.month === m) || {}).profit} ≠ ${x.profit}`);
   ok(!bad.length, `${path.basename(dir)}: night audit profit and sales to the penny for ${Object.keys(E.months).length} months ${bad.join('; ')}`);
   ok(R.ledgerAllOk && !R.pageErrors.length && !R.toolErrors.length, `${path.basename(dir)}: ledger proven, no errors ${R.toolErrors.concat(R.pageErrors).join(' | ')}`);
+  ok((R.sheets || []).length === R.rows.length && R.sheets.every(s => { const r = R.rows.find(y => y.k === s.acct + '|' + s.month); return r && r.profit === s.profit && s.fp; }) && Array.isArray(R.runText), `${path.basename(dir)}: the server’s own sheet of every month for the hisab book (${(R.sheets || []).length}) ${(R.runText || [])[0] || ''}`);
   fs.rmSync(out, { force: true });
 }
 // a file picked one by one (not in a watched folder) is read from the tool's list, and a hand choice of account is kept

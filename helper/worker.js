@@ -1,4 +1,4 @@
-// Audit Desk helper (Cloudflare Worker) — v4 (28-12-2026)
+// Audit Desk helper (Cloudflare Worker) — v5 (28-12-2026)
 // 1. Keeps Google connected for the tool (/exchange, /refresh) – the client secret stays here only.
 // 2. Works while the tool is closed: every hour it looks in the Drive folders you gave the tool,
 //    notes new files, and emails the owner (new files arrived; on the 5th and 10th: files still missing).
@@ -117,6 +117,7 @@ async function morning(env, tok) {
     L.push(bad.length ? `⚠ ${bad.length} account-month${bad.length > 1 ? 's have' : ' has'} mistakes` : '✓ No mistakes found in the latest months', '', 'ACCOUNTS (latest month)');
     board.forEach(b => L.push(`• ${b.acct} · ${b.month}: profit ${gbp(b.profit)} · ${b.lock ? 'locked ✓' : b.bad ? `${b.bad} mistake${b.bad > 1 ? 's' : ''}` : b.warn ? `${b.warn} to check` : 'clean, ready to approve'}`));
     L.push(''); }
+  if (nightFresh && night.ok && Array.isArray(night.runText) && night.runText.length) { night.runText.slice(0, 80).forEach(t => L.push(String(t).slice(0, 300))); L.push(''); } // v5: the month run, one e-mail a day
   if (st && st.missing && st.missing.length) { L.push(`FILES STILL MISSING (${st.month})`); st.missing.slice(0, 20).forEach(m => L.push(`• ${m.acct}: ${(m.need || []).join(', ')}`)); L.push(''); }
   const fresh = news.filter(n => Date.now() - Date.parse(n.at) < 26 * 3600e3); if (fresh.length) { L.push(`NEW FILES IN DRIVE: ${fresh.length} (they are read when you open the tool)`); L.push(''); }
   if (backups) { const nw = backups[backups.length - 1]; L.push(`BACKUPS: ${backups.length} kept, newest ${nw ? nw.date : 'none'}${bk ? `, Google Drive copy checked ${bk.at.slice(0, 10)}` : ''}`); L.push(''); }

@@ -55,8 +55,9 @@ await call('/status', { key, month: 'December 2026', missing: [{ acct: 'VOZU', n
 const before = mails.length; const mo = await call('/morning', { key }); const last = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
 ok(mo.j.ok && mails.length === before + 1, 'morning message sent');
 ok(last.includes('VCOM · Nov 2026: profit £1,234.56 · 2 mistakes') && last.includes('Mani · Oct 2026: profit £50.00 · locked') && last.includes('VOZU: bank statement') && last.includes('BACKUPS: 2 kept, newest 2026-12-17'), 'morning message names accounts, missing files and backups');
-globalThis.NIGHT = { ok: true, at: new Date().toISOString(), files: 137, mistakes: 3, ledgerAllOk: true, rows: [1, 2, 3], checks: [1], latest: [{ acct: 'Bizmart UK', month: '2026-11', profit: 98765, bad: 3, warn: 0, lock: false }] };
+globalThis.NIGHT = { runText: ['MONTH RUN · Nov 2026: 1 of 2 accounts final', '✓ Bizmart UK: profit £987.65 · final'], ok: true, at: new Date().toISOString(), files: 137, mistakes: 3, ledgerAllOk: true, rows: [1, 2, 3], checks: [1], latest: [{ acct: 'Bizmart UK', month: '2026-11', profit: 98765, bad: 3, warn: 0, lock: false }] };
 await call('/morning', { key }); const m2 = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
+ok(m2.includes('MONTH RUN · Nov 2026: 1 of 2 accounts final') && m2.includes('✓ Bizmart UK: profit £987.65 · final'), 'morning message has the month run, account by account');
 ok(m2.includes('NIGHT AUDIT on the server') && m2.includes('137 files read') && m2.includes('Bizmart UK · 2026-11: profit £987.65 · 3 mistakes'), 'morning message uses last night\'s server audit');
 globalThis.NIGHT = { ok: false, at: new Date().toISOString(), why: 'No Google Drive pass' }; await call('/morning', { key }); const m3 = Buffer.from(mails[mails.length - 1].raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString();
 ok(m3.includes('NIGHT AUDIT: did not run last night – No Google Drive pass'), 'morning message says when the night audit did not run');
