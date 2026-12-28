@@ -22,7 +22,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [all]);
   useEffect(() => { reload(); }, [reload]);
   // fresh numbers as soon as the engine's data changes (files read from Drive, a fix, a lock): it is asked every 3 seconds
-  useEffect(() => { const t = setInterval(() => { getStamp().then(st => { if (seen.current >= 0 && st !== seen.current) { seen.current = st; getBoard(all).then(setBoard).catch(() => {}); } }).catch(() => {}); }, 3000); return () => clearInterval(t); }, [all]);
+  const calm = useRef({ st: -1, n: 0 }); /* while files or settings are still coming in, it waits until nothing changed for 3 seconds (at most 12): at the start the same board was worked out three times */
+  useEffect(() => { const t = setInterval(() => { getStamp().then(st => { if (seen.current >= 0 && st !== seen.current) { const c = calm.current; if (c.st !== st && c.n < 4) { c.st = st; c.n++; return; } c.n = 0; c.st = -1; seen.current = st; getBoard(all).then(setBoard).catch(() => {}); } }).catch(() => {}); }, 3000); return () => clearInterval(t); }, [all]);
   return <Ctx.Provider value={{ board, stale, loading, error, all, setAll, reload }}>{children}</Ctx.Provider>;
 }
 export const useData = () => useContext(Ctx);
