@@ -214,7 +214,7 @@ html.phone .top{padding:8px 10px}
 <script>
 /* Audit Desk — data layer: IndexedDB storage, register, file intake, audits, guide steps */
 'use strict';
-const APPV = "3.49.1";
+const APPV = "3.49.2";
 const READ_VER = '3.38.5'; // files read by an older reader are read again when brought in again
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -540,7 +540,15 @@ function latestMonth(acctId) { const m = FILES.flatMap(f => f.parts).filter(q =>
 function siblings(f) { const placed = f.parts.filter(p => !p.waiting && p.acct && p.acct !== '*' && ['va_sheet', 'ae_refunds'].includes(p.kind)); if (!placed.length) return 0; const c = {}; placed.forEach(p => c[p.acct] = (c[p.acct] || 0) + 1); const a = Object.entries(c).sort((x, y) => y[1] - x[1])[0][0]; let n = 0; f.parts.forEach(p => { if (p.waiting && ['va_sheet', 'ae_refunds'].includes(p.kind)) { p.acct = a; p.waiting = false; p.placedBy = 'other tabs of the same file belong to it'; n++; } }); return n; }
 // v3.44.2: one Drive file = one copy. Two readers (the folder check and the "changed in Drive" check, or two tabs) could each
 // store a new version of the same Google Sheet, so old copies stayed and their costs counted twice. Keep only the newest.
-async function dropDriveTwins(keep) { if (!keep || !keep.driveId) return 0; const twins = FILES.filter(x => x !== keep && x.driveId === keep.driveId && !x._hist); for (const t of twins) { FILES.splice(FILES.indexOf(t), 1); await DB.del('files', t.id).catch(() => { }); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === t.id) q.replacedBy = null; })); } return twins.length; }
+/* v3.49.2 — found live 30-12: two readers (the 2-hour check and a link) read the same changed sheet at the same moment. Both took the old copy out; for the second one it was already gone,
+   indexOf gave -1 and splice(-1) threw out the LAST file of the list instead. One OnBuy sheet (8 months) and the cost sheet of Bizmart were lost from the screen. Now: a file is only taken out when it is really there,
+   one reader at a time works on a file, and the old copy only goes after the new one is safely in */
+function dropFile(f) { const i = FILES.indexOf(f); if (i < 0) return false; FILES.splice(i, 1); const d = f && f.driveId; if (d && !FILES.some(x => x.driveId === d)) { if (DRV.had) delete DRV.had[d]; DB.get('kv', 'driveHad').then(h => { if (h && h[d] && !FILES.some(x => x.driveId === d)) { delete h[d]; return DB.put('kv', 'driveHad', h); } }).catch(() => { }); } return true; }
+let DRVQ = Promise.resolve(); function drvHold() { let free; const mine = new Promise(r => free = r), before = DRVQ; DRVQ = before.then(() => mine); return before.then(() => free); }
+const badRead = (rec, old) => !!(rec && old && rec !== old && rec.parts.every(p => p.kind === 'unknown') && old.parts.some(p => p.kind !== 'unknown')); /* the new copy cannot be read (cut off, wrong format): the good one stays */
+async function putBack(old, rec) { if (rec && rec !== old) { dropFile(rec); if (rec.id !== old.id) await DB.del('files', rec.id).catch(() => { }); } if (!FILES.includes(old)) FILES.push(old); await DB.put('files', old.id, old).catch(() => { }); }
+async function hadKeep() { if (!DRV.had) DRV.had = (await DB.get('kv', 'driveHad').catch(() => null)) || {}; FILES.forEach(f => { if (f.driveId && !f._hist && !DRV.had[f.driveId]) DRV.had[f.driveId] = 1; }); await DB.put('kv', 'driveHad', DRV.had).catch(() => { }); }
+async function dropDriveTwins(keep) { if (!keep || !keep.driveId) return 0; const twins = FILES.filter(x => x !== keep && x.driveId === keep.driveId && !x._hist); for (const t of twins) { dropFile(t); if (t.id === keep.id) await DB.put('files', keep.id, keep).catch(() => { }); else await DB.del('files', t.id).catch(() => { }); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === t.id) q.replacedBy = null; })); } return twins.length; }
 async function dedupeDrive() { const by = {}; FILES.forEach(f => { if (f.driveId && !f._hist) (by[f.driveId] = by[f.driveId] || []).push(f); }); let n = 0;
   for (const list of Object.values(by)) if (list.length > 1) { list.sort((a, b) => String(b.driveModified || b.added || '').localeCompare(String(a.driveModified || a.added || ''))); n += await dropDriveTwins(list[0]); }
   if (n) { invalidate(); log(`${n} older copies of Drive files removed (only the newest copy of each counts)`); } return n; }
@@ -1328,7 +1336,7 @@ async function archiveOld() {
   for (const [k, L] of Object.entries(K.locks)) {
     const [acct, m] = k.split('|'); if (m >= cutoff) continue; const already = !!K.history[k];
     const recs = FILES.filter(f => !f._hist && f.parts.some(p => p.acct === acct && p.month === m) && f.parts.every(p => ['ebay_txn', 'ebay_orders', 'screenshot', 'pdf', 'market_sales'].includes(p.kind) && p.acct === acct && p.month === m));
-    for (const f of recs) { await DB.put('archive', f.id, f); await DB.del('files', f.id); FILES.splice(FILES.indexOf(f), 1); moved++; }
+    for (const f of recs) { await DB.put('archive', f.id, f); await DB.del('files', f.id); dropFile(f); moved++; }
     if (already) continue;
     let folder = '';
     if (FS.root) { try { folder = await fsArchiveMonth(acctById(acct), m); } catch (e) { logErr(e, 'archive folder'); } }
@@ -1478,7 +1486,7 @@ const ACT = {
   ckOk: async el => { const [fid, pi] = el.dataset.key.split('|'); const f = FILES.find(x => x.id === fid); if (!f) return; const p = f.parts[+pi]; const sel = document.getElementById('ck_a_' + fid + '_' + pi); if (sel && sel.value && p.acct !== sel.value) { p.acct = sel.value; p.waiting = false; p.placedBy = 'your choice'; invalidate(); } p.checked = true; await DB.put('files', f.id, f); render(); },
   checkAll: async () => { for (const p of activeParts().filter(p => p.check && !p.checked)) { const f = p._file, sel = document.getElementById('ck_a_' + f.id + '_' + f.parts.indexOf(p)); if (sel && sel.value && p.acct !== sel.value) { p.acct = sel.value; p.waiting = false; p.placedBy = 'your choice'; } p.checked = true; await DB.put('files', p._file.id, p._file); } invalidate(); toast('Thanks. All marked as right.'); render(); },
   issOrders: el => { Object.assign(S, { acct: el.dataset.acct, month: el.dataset.month, tab: 'orders', ofl: el.dataset.k, oq: '', page: 0 }); go('audit'); },
-  delFile: async el => { const f = FILES.find(x => x.id === el.dataset.id); if (!f) return; FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); toast(`Removed “${f.name}”.`, async () => { FILES.push(f); await DB.put('files', f.id, f); invalidate(); }); render(); },
+  delFile: async el => { const f = FILES.find(x => x.id === el.dataset.id); if (!f) return; dropFile(f); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); toast(`Removed “${f.name}”.`, async () => { FILES.push(f); await DB.put('files', f.id, f); invalidate(); }); render(); },
   clearRes: () => { S.results = []; render(); },
   fsConnect: () => FS.root ? fsScan() : fsConnect(),
   fsOther: () => fsConnect(),
@@ -1782,7 +1790,7 @@ async function driveSync(manual) {
   if (DRV.busy) { if (manual) toast(DRV.msg || 'Already reading Google Drive…'); return; }
   DRV.busy = true; DRV.err = null; DRV.msg = 'Looking in Google Drive…'; safeRender();
   if (!DRV.seen) DRV.seen = (await DB.get('kv', 'driveSeen').catch(() => null)) || {};
-  const seen = DRV.seen;
+  const seen = DRV.seen; if (!DRV.had) DRV.had = (await DB.get('kv', 'driveHad').catch(() => null)) || {};
   let found = [], newOnes = 0; const out = [];
   try {
     const listed = new Set(); /* folders whose whole list was really seen in THIS check */
@@ -1806,13 +1814,15 @@ async function driveSync(manual) {
     // in a New audit every chosen file counts: files read before are shown again (and read again when an older reader read them)
     const wsOld = f => { const o = FILES.find(x => x.driveId === f.id); return o && o.readVer === READ_VER ? o : null; };
     if (DRV.ws) found.forEach(f => { const o = wsOld(f); if (o && seen[f.id] === f.modifiedTime) { WS.ids.add(o.id); wsLog(o.name, 'done', 'Read before – shown here', o); } });
+    const have_ = new Set(FILES.map(f => f.driveId).filter(Boolean)), lost = f => DRV.had[f.id] && !have_.has(f.id) && DRV.had[f.id] !== 'h' + f.modifiedTime; /* it was in the tool, is still in Drive, but is not here any more: read once again */
+    found.forEach(f => { if (seen[f.id] === f.modifiedTime && lost(f)) { DRV.had[f.id] = 'h' + f.modifiedTime; delete seen[f.id]; log(`Was missing in the tool, read again from Google Drive: ${f.title}`); } });
     const todo = found.filter(f => !/^~\$/.test(f.title) && (seen[f.id] !== f.modifiedTime || (DRV.ws && !wsOld(f))));
     if (DRV.ws) todo.forEach(f => wsLog(f.title, 'wait', 'Waiting'));
     DRV.total = todo.length; DRV.n = 0; DRV.listed = new Set(found.map(f => f.id));
     for (const f of todo) {
       if (DRV.stop) { DRV.cut = true; break; } // asked to stop (for example: starting again from the original folder)
       DRV.n++; DRV.msg = `Reading ${DRV.n} of ${todo.length}: ${f.title}`; if (DRV.ws) wsLog(f.title, 'run', 'Downloading and reading…'); $$('.drvmsg').forEach(n => n.textContent = DRV.msg); const bar = $('#drvbar'); if (bar) bar.style.width = Math.round(100 * DRV.n / todo.length) + '%';
-      try {
+      let free = null, out_ = null; try {
         const ex = GEXPORT[f.mimeType];
         if (f.mimeType && f.mimeType.startsWith('application/vnd.google-apps.') && !ex) { seen[f.id] = f.modifiedTime; continue; } // forms, shortcuts…
         let r; try { r = await gcall('download_file_content', ex ? { fileId: f.id, exportMimeType: ex[0] } : { fileId: f.id }); } catch (e) { if (!ex || ex[1] !== '.xlsx') throw e; r = await gcall('download_file_content', { fileId: f.id, exportMimeType: 'text/csv' }); ex[1] = '.csv'; }
@@ -1821,16 +1831,18 @@ async function driveSync(manual) {
         const bytes = b64ToBytes(b64);
         const name = f.title + (ex && !f.title.toLowerCase().endsWith(ex[1]) ? ex[1] : '');
         // a newer version of the same Drive file replaces the old one
-        const old = FILES.find(x => x.driveId === f.id);
+        free = await drvHold(); const old = FILES.find(x => x.driveId === f.id);
         if (old && AD.hash(bytes) === old.id && old.readVer === READ_VER) { if (DRV.ws) { WS.ids.add(old.id); wsLog(f.title, 'done', 'Read before – shown here', old); } seen[f.id] = f.modifiedTime; continue; }
-        if (old) { FILES.splice(FILES.indexOf(old), 1); await DB.del('files', old.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; })); }
+        if (old) { dropFile(old); out_ = old; FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; })); }
         const file = new File([bytes], name, { type: (ex && ex[0]) || f.mimeType || 'application/octet-stream' });
         const res = await intake(file, old ? old.hint || {} : (f._root && f._root.acct ? { acct: f._root.acct } : {}), f.path);
+        if (old && (!res || !res.rec || badRead(res.rec, old))) { await putBack(old, res && res.rec); out_ = null; log(`The new copy of ${f.title} could not be read. The last good copy stays.`); out.push({ name, msgs: [{ t: 'warn', m: 'The new copy could not be read. The last good copy stays in the audit; the tool looks again when the file changes.' }] }); seen[f.id] = f.modifiedTime; continue; }
+        if (old && res.rec.id !== old.id) await DB.del('files', old.id).catch(() => { }); out_ = null;
         if (f._wide && res.rec && !res.dup && res.rec.parts.every(p => ['unknown', 'stock_cost', 'market_sales', 'other_pic'].includes(p.kind) || p.notNeeded)) { const i = FILES.indexOf(res.rec); if (i > -1) FILES.splice(i, 1); await DB.del('files', res.rec.id).catch(() => { }); seen[f.id] = f.modifiedTime; DRV.skipped = (DRV.skipped || 0) + 1; continue; }
         if (res.rec) { res.rec.driveId = f.id; res.rec.driveUrl = f.viewUrl || ''; res.rec.driveParent = f.parentId || f._parent || ''; if (old) res.rec.parts.forEach(p => { const q = old.parts.find(x => x.sheet === p.sheet && x.placedBy === 'your choice' && x.kind === p.kind && (x.userSet || !p.shop)); if (q) { p.acct = q.acct; p.waiting = false; p.placedBy = 'your choice'; } const qm = old.parts.find(x => x.sheet === p.sheet && x.month && (x.kind === 'screenshot' || x.kind === 'pdf')); if (qm && (p.kind === 'screenshot' || p.kind === 'pdf')) p.month = qm.month; }); await DB.put('files', res.rec.id, res.rec); await dropDriveTwins(res.rec); }
         out.push({ name, msgs: res.msgs, rec: res.rec }); newOnes++; if (f._root) { f._root.lastNew = new Date().toISOString(); f._root.newTotal = (f._root.newTotal || 0) + 1; }
         seen[f.id] = f.modifiedTime;
-      } catch (e) { logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); }
+      } catch (e) { if (out_) await putBack(out_); logErr(e, 'drive file ' + f.title); if (DRV.ws) wsLog(f.title, 'bad', 'Could not download it this time: ' + (e.code || e.message)); out.push({ name: f.title, msgs: [{ t: 'warn', m: `Could not read it from Drive this time (${e.code || e.message}). The tool tries again on the next check.` }] }); } finally { if (free) free(); }
     }
     try { const extra = await driveHunt(seen); if (extra.length) { out.push(...extra); newOnes += extra.length; } } catch (e) { logErr(e, 'drive hunt'); }
     if (!roots().some(r => r.bad) && !DRV.only) { const inListed = f => roots().some(r => listed.has(r.id) && underPath(f, r.title || r.name || '')); /* only a folder that was listed just now can miss a file */ const ids = new Set(found.map(f => f.id)); const rootIds = new Set(roots().map(r => r.id)); const gone = FILES.filter(f => f.driveId && !f._hist && !f.found && !f.handUp && !ids.has(f.driveId) && !rootIds.has(f.driveId) && !offPath(f) && inActive(f) && inListed(f)); /* a file that is itself a link root is never removed */
@@ -1843,9 +1855,9 @@ async function driveSync(manual) {
       if (sure.length > cap) { log(`Drive listing looks incomplete (${sure.length} files missing). Nothing was taken out; check the folder.`); gone.length = 0; } else { gone.length = 0; /* v3.47.5: the last word has the file itself – Google is asked for each one; it is only taken out when Google says it is not there or in the bin */
         for (const g of sure) { let there = true; try { const mt = pay(await gcall('get_file_metadata', { fileId: g.driveId, excludeContentSnippets: true })); there = !!(mt && mt.id) && !mt.trashed; } catch (e) { there = !(e && e.code === 'tool_error'); } if (there) { delete miss[g.driveId]; } else gone.push(g); } if (gone.length) log(`Taken out of the audit, because they are no longer in Google Drive (${gone.length}): ${gone.slice(0, 12).map(g => g.name).join(', ')}${gone.length > 12 ? ' …' : ''}. A copy stays on this device.`); }
       save('prefs');
-      for (const g of gone) { FILES.splice(FILES.indexOf(g), 1); await DB.put('archive', g.id, Object.assign({}, g, { goneAt: new Date().toISOString(), asideAt: new Date().toISOString() })).catch(() => { }); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
+      for (const g of gone) { dropFile(g); await DB.put('archive', g.id, Object.assign({}, g, { goneAt: new Date().toISOString(), asideAt: new Date().toISOString() })).catch(() => { }); await DB.del('files', g.id); delete seen[g.driveId]; FILES.forEach(x => x.parts.forEach(q => { if (q.replacedBy === g.id) q.replacedBy = null; })); out.push({ name: g.name, msgs: [{ t: 'grey', m: 'This file was removed from Google Drive, so it was taken out of the audit too.' }] }); } }
     K.prefs.driveLast = new Date().toISOString(); K.prefs.driveFound = found.length;
-    await DB.put('kv', 'driveSeen', seen).catch(() => { }); await save('prefs'); invalidate();
+    await DB.put('kv', 'driveSeen', seen).catch(() => { }); await hadKeep(); await save('prefs'); invalidate();
     if (out.length) S.results = out.concat(S.results).slice(0, 40);
     DRV.msg = newOnes ? `${newOnes} new or changed file${newOnes > 1 ? 's' : ''} read from Drive.` : `Drive checked: nothing new (${found.length} files).`;
     if (manual || newOnes) toast(DRV.msg);
@@ -1913,7 +1925,7 @@ async function driveHunt(seen) {
       const name = f.title + (ex && !f.title.toLowerCase().endsWith(ex[1]) ? ex[1] : '');
       const res = await intake(new File([b64ToBytes(b64)], name, { type: (ex && ex[0]) || f.mimeType || '' }), {}, f.path || '');
       seen[f.id] = f.modifiedTime;
-      if (res.rec && !res.dup && res.rec.parts.every(p => p.kind === 'unknown' || p.kind === 'stock_cost' || p.kind === 'market_sales')) { FILES.splice(FILES.indexOf(res.rec), 1); await DB.del('files', res.rec.id); continue; } // not an audit file: leave it in Drive, do not bring it in
+      if (res.rec && !res.dup && res.rec.parts.every(p => p.kind === 'unknown' || p.kind === 'stock_cost' || p.kind === 'market_sales')) { dropFile(res.rec); await DB.del('files', res.rec.id); continue; } // not an audit file: leave it in Drive, do not bring it in
       if (res.rec && !res.dup) { res.rec.driveId = f.id; res.rec.driveParent = f.parentId || ''; res.rec.found = true; res.rec.parts.forEach(p => { if (p.kind !== 'unknown') p.check = true; }); await DB.put('files', res.rec.id, res.rec); out.push({ name, msgs: [{ t: 'ok', m: `Found by itself elsewhere in Drive${f.path ? ' (folder “' + f.path + '”)' : ''}.` }].concat(res.msgs), rec: res.rec }); }
     } catch (e) { logErr(e, 'drive hunt ' + f.title); }
   }
@@ -4571,7 +4583,7 @@ async function rereadMisread() {
   if (typeof gwOk === 'function' && typeof IS_WEB !== 'undefined' && IS_WEB && !gwOk()) return 0;
   const done = K.prefs.reread37 = K.prefs.reread37 || {}; let n = 0;
   const bad = FILES.filter(f => !f._hist && f.driveId && !done[f.id] && f.parts.length && f.parts.every(p => p.kind === 'market_sales') && f.parts.some(p => { const a = acctById(p.acct); return a && /ebay/i.test(a.Platform || 'eBay'); }));
-  for (const f of bad) { done[f.id] = new Date().toISOString(); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id);
+  for (const f of bad) { done[f.id] = new Date().toISOString(); dropFile(f); await DB.del('files', f.id);
     try { await linkGo('https://drive.google.com/file/d/' + f.driveId + '/view', { quiet: true, acct: f.parts[0].acct, month: f.parts[0].month }); n++; log(`Read again with the new reader: ${f.name}`); }
     catch (e) { FILES.push(f); await DB.put('files', f.id, f); logErr(e, 'reread'); } }
   if (bad.length) { save('prefs'); invalidate(); if (n) { toast(`${n} file${n > 1 ? 's were' : ' was'} read again (VA sheet, not a marketplace file).`); render(); } }
@@ -5648,18 +5660,21 @@ async function pickedRefresh() {
   // every Drive file the tool holds is checked (at most every 2 hours): some come from a search or a pick, not from a watched folder walk
   if (!pickedRefresh.force && Date.now() - (pickedRefresh.last || 0) < 2 * 3600e3) return 0; pickedRefresh.last = Date.now(); pickedRefresh.force = false;
   const L = FILES.filter(f => f.driveId && !f._hist && f.type !== 'image' && f.type !== 'pdf');
-  for (const old of L) {
-    try { const meta = pay(await gcall('get_file_metadata', { fileId: old.driveId, excludeContentSnippets: true })); if (!meta || !meta.modifiedTime) continue;
+  for (const old of L) { let free = null, out_ = null;
+    try { if (!FILES.includes(old)) continue; const meta = pay(await gcall('get_file_metadata', { fileId: old.driveId, excludeContentSnippets: true })); if (!meta || !meta.modifiedTime) continue;
       const was = old.driveModified || seen[old.driveId] || old.added || ''; if (Date.parse(meta.modifiedTime) <= Date.parse(was)) { if (!old.driveModified) { old.driveModified = meta.modifiedTime; DB.put('files', old.id, old).catch(() => { }); } continue; }
       const ex = GEXPORT[meta.mimeType]; const r = await gcall('download_file_content', ex ? { fileId: old.driveId, exportMimeType: ex[0] } : { fileId: old.driveId }); const b64 = findB64(pay(r)) || findB64(r); if (!b64) continue;
       const bytes = b64ToBytes(b64); if (AD.hash(bytes) === old.id) { old.driveModified = meta.modifiedTime; DB.put('files', old.id, old).catch(() => { }); continue; }
+      free = await drvHold(); if (!FILES.includes(old)) continue; /* the other reader was first */
       const picks = old.parts.filter(p => p.placedBy === 'your choice' && p.acct).map(p => ({ sheet: p.sheet, kind: p.kind, acct: p.acct, month: p.month }));
-      FILES.splice(FILES.indexOf(old), 1); await DB.del('files', old.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; }));
+      dropFile(old); out_ = old; FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === old.id) q.replacedBy = null; }));
       const res = await intake(new File([bytes], old.name, { type: (ex && ex[0]) || meta.mimeType || '' }), old.hint || {}, old.path || '');
+      if (!res || !res.rec || badRead(res.rec, old)) { await putBack(old, res && res.rec); out_ = null; old.driveModified = meta.modifiedTime; log(`The new copy of ${old.name} could not be read. The last good copy stays.`); continue; }
+      if (res.rec.id !== old.id) await DB.del('files', old.id).catch(() => { }); out_ = null;
       if (res && res.rec) { const rec = res.rec; rec.driveId = old.driveId; rec.driveUrl = old.driveUrl || ''; rec.driveModified = meta.modifiedTime; seen[old.driveId] = meta.modifiedTime;
         rec.parts.forEach(p => { const c = picks.find(q => q.sheet === p.sheet && q.kind === p.kind); if (c) { p.acct = c.acct; if (c.month) p.month = c.month; p.waiting = false; p.placedBy = 'your choice'; } }); await DB.put('files', rec.id, rec).catch(() => { }); await dropDriveTwins(rec); n++; log('Read again (changed in Drive): ' + old.name); }
-    } catch (e) { logErr(e, 'drive file ' + old.name); } }
-  if (n) { DB.put('kv', 'driveSeen', seen).catch(() => { }); invalidate(); safeRender(); toast(`${n} file${n > 1 ? 's' : ''} changed in Google Drive – read again.`); }
+    } catch (e) { if (out_) await putBack(out_); logErr(e, 'drive file ' + old.name); } finally { if (free) free(); } }
+  if (n) await hadKeep(); if (n) { DB.put('kv', 'driveSeen', seen).catch(() => { }); invalidate(); safeRender(); toast(`${n} file${n > 1 ? 's' : ''} changed in Google Drive – read again.`); }
   return n;
 }
 { const _ds3183 = driveSync; driveSync = async function (manual) { if (manual) pickedRefresh.force = true; const r = await _ds3183.apply(this, arguments); try { await pickedRefresh(); } catch (e) { logErr(e, 'picked refresh'); } return r; }; }
@@ -6085,7 +6100,7 @@ Object.assign(window.AD_API, {
     if (x.ok) p.checked = true;
     p.userSet = true; pickSave(f, p);
     f.status = f.parts.some(q => q.needs) ? 'aside' : 'ok'; await DB.put('files', f.id, f); invalidate(); changeLog('file', f.name + (p.sheet ? ' · ' + p.sheet : ''), null, JSON.stringify(x), 'import choice'); return JSON.stringify({ ok: true }); },
-  removeFile: async fid => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false }); FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); return JSON.stringify({ ok: true }); },
+  removeFile: async fid => { const f = FILES.find(x => x.id === fid); if (!f) return JSON.stringify({ ok: false }); dropFile(f); await DB.del('files', f.id); FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); invalidate(); log('File removed: ' + f.name); return JSON.stringify({ ok: true }); },
 });
 
 // v3.24.1 — map a new layout from the new screens: preview, the tool's guess for every column, apply and remember
@@ -6480,7 +6495,7 @@ async function drvChain(id) { const out = []; let cur = id; for (let i = 0; i < 
 const drvKind = chain => chain.some(x => drvNever(x.id)) ? 'never' : !chain.length ? '' : drvIsRoot(chain[0].id) ? 'yes' : chain.some(x => drvIsRoot(x.id)) ? 'in' : '';
 const drvMay = () => !own345() ? { ok: false, why: ['Only the Owner changes this'] } : RO.on ? { ok: false, why: ['Audit Desk is open in another tab. Press “Work in this tab” first.'] } : null;
 const drvTell = (what, how) => { changeLog('drive', what, null, how, 'Google Drive'); save('prefs'); try { helperSync(true); } catch (e) { } };
-async function drvTake(test) { const L = FILES.filter(f => !f._hist && f.driveId && test(f)); for (const f of L) { FILES.splice(FILES.indexOf(f), 1); await DB.del('files', f.id); if (DRV.seen) delete DRV.seen[f.driveId]; FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); } if (L.length) { try { await DB.put('kv', 'driveSeen', DRV.seen || {}); } catch (e) { } invalidate(); } return L.length; }
+async function drvTake(test) { const L = FILES.filter(f => !f._hist && f.driveId && test(f)); for (const f of L) { dropFile(f); await DB.del('files', f.id); if (DRV.seen) delete DRV.seen[f.driveId]; FILES.forEach(g => g.parts.forEach(q => { if (q.replacedBy === f.id) q.replacedBy = null; })); } if (L.length) { try { await DB.put('kv', 'driveSeen', DRV.seen || {}); } catch (e) { } invalidate(); } return L.length; }
 Object.assign(window.AD_API, {
   // add ticked folders to the list; a folder that already lies inside one of them is not added twice
   drvAdd: async (itemsJ, on) => { const no = drvMay(); if (no) return jx(no); const done = [], skip = []; try { for (const it of JSON.parse(itemsJ).slice(0, 60)) { if (!it || !/^[A-Za-z0-9_-]{10,}$/.test(String(it.id))) continue; const c = await drvChain(it.id), k = drvKind(c); if (k === 'never') { skip.push(`${it.title} (never read)`); continue; } if (k === 'in') { skip.push(`${it.title} (already inside an audit folder)`); continue; }
