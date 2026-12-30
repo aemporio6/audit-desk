@@ -1,5 +1,7 @@
 // Tests the Cloudflare helper (helper/worker.js) with Google and Drive faked. node test/helper.test.mjs
 import W from '../helper/worker.js';
+// the clock always says 14:00 UTC here: between 03:00 and 09:00 the real morning e-mail is due and was counted as a wrong one (30-12)
+{ const R = Date, D0 = new R(); const off = R.UTC(D0.getUTCFullYear(), D0.getUTCMonth(), D0.getUTCDate(), 14) - R.now(); globalThis.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + off); } static now() { return R.now() + off; } }; }
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const store = new Map(); const AD = { get: async k => store.has(k) ? store.get(k) : null, put: async (k, v) => { store.set(k, v); } };
 const env = { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', ALLOWED_ORIGIN: 'https://aemporio6.github.io', AD };
